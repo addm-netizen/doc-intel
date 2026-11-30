@@ -1,0 +1,150 @@
+"""Process one job: parse with OCRia-nano-1, chunk, store the result (spec §7.4)."""
+
+import json
+import logging
+from collections.abc import Callable
+from datetime import datetime
+from importlib.metadata import version
+
+from liteparse import LiteParse, ParseError, ParseTimeoutError
+
+from .chunker import chunk_pages
+from .config import Settings
+from .models import Job, JobError, utcnow
+from .store import Store
+from .tokens import get_token_counter
+
+log = logging.getLogger(__name__)
+
+OCR_BACKEND = "ocria-nano"
+DPI = 250
+
+
+class JobFailure(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def build_parser(settings: Settings) -> LiteParse:
+    return LiteParse(
+        ocr_backend=OCR_BACKEND,
+        output_format="markdown",
+        extract_blocks=True,
+        keep_headers_footers=False,
+        continue_on_page_error=True,
+        ocr_failure_fatal=False,
+        num_workers=settings.worker_cpu,
+        dpi=DPI,
+        max_pages=settings.max_pages + 1,
+        pool_size=1,
+        parse_timeout=settings.parse_timeout_s,
+        quiet=True,
+    )
+
+
+def classify_error(exc: Exception) -> JobFailure:
+    """Map liteparse errors to job error codes (messages in docs/notes/liteparse-findings.md)."""
+    if isinstance(exc, JobFailure):
+        return exc
+    if isinstance(exc, ParseTimeoutError):
+        return JobFailure("timeout", f"parsing took longer than the limit: {exc}")
+    if isinstance(exc, ParseError):
+        text = str(exc)
+        if "password required" in text.lower():
+            return JobFailure("encrypted", "the PDF is password-protected")
+        return JobFailure("corrupt_pdf", f"the file could not be read as a PDF: {text}")
+    return JobFailure("internal_error", f"{type(exc).__name__}: {str(exc)[:500]}")
+
+
+def _build_result(job: Job, parsed, chunks, duration_ms: int) -> dict:
+    return {
+        "job_id": job.job_id,
+        "metadata": job.metadata,
+        "document": {
+            "filename": job.filename,
+            "total_pages": parsed.total_pages,
+            "parser": {"liteparse": version("liteparse"), "ocr_backend": OCR_BACKEND, "dpi": DPI},
+        },
+        "chunks": [c.to_dict(job.job_id) for c in chunks],
+        "markdown": parsed.text,
+        "warnings": [{"page": e.page_num, "message": e.message} for e in parsed.page_errors],
+        "stats": {"chunks": len(chunks), "duration_ms": duration_ms},
+    }
+
+
+def process_job(
+    job_id: str,
+    *,
+    store: Store,
+    parser,
+    settings: Settings,
+    notify: Callable[[str], None],
+    clock: Callable[[], datetime] = utcnow,
+) -> None:
+    job = store.get_job(job_id)
+    if job is None or job.is_terminal:
+        return  # unknown, or already finished (e.g. failed by the sweeper)
+    started = clock()
+    if not store.transition(job_id, "processing", started_at=started):
+        return
+    total_pages = None
+    result = None
+    failure: JobFailure | None = None
+    try:
+        parsed = parser.parse(store.read_pdf(job_id))
+        total_pages = parsed.total_pages
+        if total_pages > settings.max_pages:
+            raise JobFailure(
+                "too_many_pages",
+                f"the PDF has {total_pages} pages; the limit is {settings.max_pages}",
+            )
+        if not any(p.text.strip() for p in parsed.pages):
+            raise JobFailure("ocr_failed", "no readable text was found on any page")
+        chunks = chunk_pages(
+            parsed.pages,
+            count_tokens=get_token_counter(settings.tokenizer),
+            min_tokens=settings.min_chunk_tokens,
+            max_tokens=settings.max_chunk_tokens,
+        )
+        result = (parsed, chunks)
+    except Exception as exc:  # every failure ends the job; nothing escapes
+        failure = classify_error(exc)
+        if failure.code == "internal_error":
+            log.exception("job %s failed unexpectedly", job_id)
+
+    finished = clock()
+    duration_ms = int((finished - started).total_seconds() * 1000)
+    common = {"finished_at": finished, "duration_ms": duration_ms, "total_pages": total_pages}
+    if failure is None:
+        current = store.get_job(job_id)
+        if current is None or current.is_terminal:
+            return
+        store.write_result(job_id, _build_result(current, *result, duration_ms))
+        made_terminal = store.transition(job_id, "succeeded", **common)
+    else:
+        error = JobError(code=failure.code, message=failure.message)
+        made_terminal = store.transition(job_id, "failed", error=error, **common)
+    if not made_terminal:
+        return
+    try:
+        notify(job_id)  # first: the webhook matters more than cleanup
+    except Exception:  # the sweeper re-drives webhooks that never started
+        log.exception("could not start webhook for %s", job_id)
+    try:
+        store.delete_pdf(job_id)
+    except Exception:  # the janitor removes leftover uploads
+        log.exception("could not delete upload for %s", job_id)
+    log.info(
+        json.dumps(
+            {
+                "event": "job_finished",
+                "job_id": job_id,
+                "status": "failed" if failure else "succeeded",
+                "total_pages": total_pages,
+                "duration_ms": duration_ms,
+                "error_code": failure.code if failure else None,
+            }
+        )
+    )

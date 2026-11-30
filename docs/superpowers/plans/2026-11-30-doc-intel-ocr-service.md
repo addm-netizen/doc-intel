@@ -14,7 +14,7 @@
 
 - Python `>=3.12`; pin `liteparse==2.21.4`, `modal==1.6.4`, `fastapi==0.165.0`.
 - Package: `src/doc_intel/`, src layout, installed editable for tests (`pip install -e ".[dev]"`).
-- CPU only. OCR backend from config `OCR_BACKEND` (default `ocria-nano`, alt `tesseract`); `dpi=250` pinned explicitly.
+- CPU only. OCR backend is always `ocria-nano` (owner: no Tesseract anywhere — not installed, not configurable); `dpi=250` pinned explicitly.
 - Model weights are baked into the Modal image at build time; never downloaded per request.
 - Defaults (env-overridable): `MAX_FILE_MB=50`, `MAX_PAGES=500`, `PARSE_TIMEOUT_S=300`, `STUCK_AFTER_MIN=20`, `RETENTION_DAYS=7`, `MIN_CHUNK_TOKENS=50`, `MAX_CHUNK_TOKENS=800`, `WORKER_CPU=8`, `WORKER_MEMORY_MB=8192`, `MIN_CONTAINERS=0`, `MAX_CONTAINERS=10`, `WEBHOOK_HOST_ALLOWLIST=""`, `PUBLIC_BASE_URL`, `TOKENIZER="estimate"`.
 - Secrets (Modal Secret `doc-intel-secrets`): `API_KEYS` (comma-separated), `WEBHOOK_SECRET`.
@@ -48,8 +48,8 @@ Verifies the facts the spec marks "builder must verify" before anything is built
 
 - [ ] **Step 1:** `pyproject.toml`: project `doc-intel`, deps from Global Constraints plus `pydantic>=2`, `python-ulid`, `httpx`, `python-multipart`; `[dev]` extra: `pytest`, `ruff`, `reportlab`, `pikepdf`, `Pillow`. pytest config: `markers = ["integration: needs liteparse model installed"]`, `addopts = "-m 'not integration'"`. Ruff line length 100.
 - [ ] **Step 2:** `scripts/make_fixtures.py` generates fixtures with reportlab: `born_digital.pdf` (3 pages; H1 "Contract", H2 "Payment terms" on page 1, paragraphs, one table with header `Item | Qty | Price` and 3 rows), `table.pdf` (one 60-row table), `scanned.pdf` (render born_digital page 1 to a 250-dpi PNG with Pillow, embed as image-only PDF), `blank_scan.pdf` (white image-only page), `encrypted.pdf` (pikepdf, user password `x`), `corrupt.pdf` (first 2 KB of born_digital). Run it; commit the outputs (small).
-- [ ] **Step 3:** `scripts/eval_dump.py <pdf>... [--backend ocria-nano|tesseract] [--out DIR]`: parse each file with the spec's §7.4 constructor args, write `<name>.md` (result.text) and `<name>.blocks.json` (kind/level/text/bbox per block), print pages, seconds, s/page.
-- [ ] **Step 4:** `pip install -e ".[dev]"` then `python -c "from liteparse import models; print(models.pull('ocria-nano', quiet=True))"`. If Hugging Face is blocked from this environment, record that and run Steps 5–6 with `--backend tesseract` and repeat with ocria-nano in CI (Task 9) — do not stop.
+- [ ] **Step 3:** `scripts/eval_dump.py <pdf>... [--out DIR]`: parse each file with the spec's §7.4 constructor args, write `<name>.md` (result.text) and `<name>.blocks.json` (kind/level/text/bbox per block), print pages, seconds, s/page.
+- [ ] **Step 4:** `pip install -e ".[dev]"` then `python -c "from liteparse import models; print(models.pull('ocria-nano', quiet=True))"`. (huggingface.co was added to the environment allowlist for this.)
 - [ ] **Step 5:** Run `eval_dump.py` on all fixtures and record in `docs/notes/liteparse-findings.md`: model install path from `models.list()`; `LiteParse(...).get_config().dpi` with and without explicit `dpi`; the exception type + message for `encrypted.pdf`, `corrupt.pdf`, and `blank_scan.pdf` with `ocr_failure_fatal=False` (does it raise, or return empty pages?); `result.total_pages` when `max_pages` truncates; whether `num_workers` is honoured under `pool_size=1` (compare wall time of `scanned.pdf`×20 pages at `num_workers=1` vs `os.cpu_count()`); s/page for born-digital vs scanned.
 - [ ] **Step 6: Write `tests/test_parse_integration.py`** (marked `integration`): `test_born_digital_has_heading_and_table_blocks` (some block `kind=="heading"` and one `kind=="table"` with 3 header cells), `test_scanned_page_text_recovered` (`"Payment terms"` appears in `result.text`).
 - [ ] **Step 7:** Run `pytest -m integration -v` → PASS (with whichever backend is available; note which in findings).
@@ -60,9 +60,9 @@ Verifies the facts the spec marks "builder must verify" before anything is built
 **Files:** Create `src/doc_intel/config.py`; Test `tests/test_config.py`
 
 **Interfaces:**
-- Produces: `@dataclass(frozen=True) class Settings` with one field per Global Constraints default (snake_case: `max_file_mb`, `max_pages`, `parse_timeout_s`, `stuck_after_min`, `retention_days`, `min_chunk_tokens`, `max_chunk_tokens`, `worker_cpu`, `worker_memory_mb`, `min_containers`, `max_containers`, `webhook_host_allowlist: frozenset[str]`, `public_base_url: str`, `tokenizer: str`, `ocr_backend: str`, `api_keys: frozenset[str]`, `webhook_secret: str`); `def load_settings(env: Mapping[str, str] = os.environ) -> Settings`.
+- Produces: `@dataclass(frozen=True) class Settings` with one field per Global Constraints default (snake_case: `max_file_mb`, `max_pages`, `parse_timeout_s`, `stuck_after_min`, `retention_days`, `min_chunk_tokens`, `max_chunk_tokens`, `worker_cpu`, `worker_memory_mb`, `min_containers`, `max_containers`, `webhook_host_allowlist: frozenset[str]`, `public_base_url: str`, `tokenizer: str`, `api_keys: frozenset[str]`, `webhook_secret: str`); `def load_settings(env: Mapping[str, str] = os.environ) -> Settings`.
 
-- [ ] **Step 1: Failing tests:** `test_defaults` (empty env → `max_file_mb == 50`, `max_pages == 500`, `max_chunk_tokens == 800`, `ocr_backend == "ocria-nano"`, `webhook_host_allowlist == frozenset()`); `test_overrides_and_lists` (`API_KEYS="a, b"` → `frozenset({"a","b"})`, `MAX_PAGES="10"` → `10`); `test_bad_int_raises` (`MAX_PAGES="ten"` → `ValueError` naming `MAX_PAGES`).
+- [ ] **Step 1: Failing tests:** `test_defaults` (empty env → `max_file_mb == 50`, `max_pages == 500`, `max_chunk_tokens == 800`, `webhook_host_allowlist == frozenset()`); `test_overrides_and_lists` (`API_KEYS="a, b"` → `frozenset({"a","b"})`, `MAX_PAGES="10"` → `10`); `test_bad_int_raises` (`MAX_PAGES="ten"` → `ValueError` naming `MAX_PAGES`).
 - [ ] **Step 2:** `pytest tests/test_config.py -v` → FAIL (import error).
 - [ ] **Step 3:** Implement `Settings` + `load_settings`.
 - [ ] **Step 4:** Run → PASS.
@@ -135,7 +135,7 @@ Pure function; the core of output quality.
 
 **Interfaces:**
 - Consumes: `Settings` (2), `chunk_pages`, `get_token_counter` (3), `Store`, `Job` (4).
-- Produces: `def build_parser(settings: Settings) -> LiteParse` (spec §7.4 args; `num_workers=settings.worker_cpu`, `max_pages=settings.max_pages + 1`, `pool_size=1`, `parse_timeout=settings.parse_timeout_s`, `ocr_backend=settings.ocr_backend`, `dpi=250`); `class JobFailure(Exception): code: str; message: str`; `def classify_error(exc: Exception) -> JobFailure` (uses the messages recorded in `docs/notes/liteparse-findings.md`; `ParseTimeoutError` → `timeout`; unknown → `internal_error`); `def process_job(job_id: str, *, store: Store, parser, settings: Settings, notify: Callable[[str], None], clock: Callable[[], datetime] = utcnow) -> None` — `parser` is anything with `.parse(bytes) -> ParseResult`; `notify(job_id)` is called exactly once when the worker made the job terminal.
+- Produces: `def build_parser(settings: Settings) -> LiteParse` (spec §7.4 args; `num_workers=settings.worker_cpu`, `max_pages=settings.max_pages + 1`, `pool_size=1`, `parse_timeout=settings.parse_timeout_s`, `ocr_backend="ocria-nano"`, `dpi=250`); `class JobFailure(Exception): code: str; message: str`; `def classify_error(exc: Exception) -> JobFailure` (uses the messages recorded in `docs/notes/liteparse-findings.md`; `ParseTimeoutError` → `timeout`; unknown → `internal_error`); `def process_job(job_id: str, *, store: Store, parser, settings: Settings, notify: Callable[[str], None], clock: Callable[[], datetime] = utcnow) -> None` — `parser` is anything with `.parse(bytes) -> ParseResult`; `notify(job_id)` is called exactly once when the worker made the job terminal.
 
 Result dict shape is spec §7.5 (`job_id, metadata, document{filename,total_pages,parser{liteparse,ocr_backend,dpi}}, chunks, markdown, warnings[{page,message}], stats{chunks,duration_ms}`).
 
