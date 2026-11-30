@@ -40,9 +40,10 @@ class Chunk:
     token_estimate: int
     bboxes: list[dict]
 
-    def to_dict(self, job_id: str) -> dict:
+    def to_dict(self, job_id: str, file_index: int | None = None) -> dict:
+        prefix = job_id if file_index is None else f"{job_id}:{file_index}"
         return {
-            "id": f"{job_id}:{self.index:04d}",
+            "id": f"{prefix}:{self.index:04d}",
             "index": self.index,
             "type": self.type,
             "content": self.content,

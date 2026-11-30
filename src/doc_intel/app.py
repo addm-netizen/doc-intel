@@ -28,6 +28,8 @@ settings = load_settings()  # deploy-time values decide container sizes
 
 image = (
     modal.Image.debian_slim(python_version="3.12")
+    # LibreOffice converts .doc/.docx/.odt to PDF for liteparse; DejaVu covers Latin + Arabic.
+    .apt_install("libreoffice-writer-nogui", "fonts-dejavu-core")
     .uv_pip_install(
         "liteparse==2.21.4",
         "fastapi==0.165.0",
@@ -35,6 +37,8 @@ image = (
         "httpx",
         "python-ulid",
         "pydantic>=2",
+        "openpyxl",
+        "xlrd",
     )
     .run_commands(
         "python -c \"from liteparse import models; print(models.pull('ocria-nano', quiet=True))\""
@@ -66,7 +70,7 @@ def _base_url(s: Settings) -> str:
     return s.public_base_url or (web.get_web_url() or "").rstrip("/")
 
 
-@app.function(**common, cpu=1.0, memory=1024, timeout=120)
+@app.function(**common, cpu=1.0, memory=2048, timeout=120)
 @modal.concurrent(max_inputs=20)
 @modal.asgi_app()
 def web():
@@ -84,7 +88,7 @@ def web():
     **common,
     cpu=float(settings.worker_cpu),
     memory=settings.worker_memory_mb,
-    timeout=600,
+    timeout=max(600, settings.dossier_timeout_s + 120),
     retries=1,
     min_containers=settings.min_containers,
     max_containers=settings.max_containers,

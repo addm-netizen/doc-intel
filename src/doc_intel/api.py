@@ -9,11 +9,13 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, Response
 
+from .archive import detect_kind
 from .config import Settings
 from .models import Job, new_job_id, utcnow
 from .store import Store
 
 IDEMPOTENCY_WINDOW = timedelta(hours=24)
+ACCEPTED_TYPES = "pdf, zip, xlsx, xls, docx, doc, odt, png, jpg, jpeg, tif, tiff"
 MAX_METADATA_BYTES = 4096
 _READ_CHUNK = 1024 * 1024
 
@@ -107,17 +109,19 @@ def create_app(
             if existing is not None:
                 return _accepted(existing)
         data = _read_limited(file, max_bytes)
-        if not data.startswith(b"%PDF-"):
-            raise HTTPException(415, "file is not a PDF")
+        kind = detect_kind(data, file.filename or "")
+        if kind == "unsupported":
+            raise HTTPException(415, f"unsupported file type; accepted: {ACCEPTED_TYPES}")
         job = Job(
             job_id=new_job_id(),
             status="queued",
-            filename=file.filename or "document.pdf",
+            filename=file.filename or "document",
             size_bytes=len(data),
             metadata=meta,
             webhook_url=webhook_url,
             created_at=clock(),
             idempotency_key=idempotency_key or None,
+            kind=kind,
         )
         store.create_job(job, data)
         spawn_job(job.job_id)

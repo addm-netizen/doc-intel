@@ -136,6 +136,78 @@ def _text_scan(path: Path, text: dict, rtl: bool) -> None:
     _image_pdf(path, [img])
 
 
+def bpu_xlsx(path: Path) -> None:
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "BPU Lot 1"
+    for row in (
+        ["N°", "Désignation", "Unité", "Quantité"],
+        [1, "TABLE DE RADIOLOGIE NUMERIQUE", "U", 1],
+        [2, "RADIO MOBILE NUMERIQUE", "U", 1],
+        [3, "NEGATOSCOPE A 2 PLAGES", "U", 15],
+    ):
+        ws.append(row)
+    wb.save(path)
+
+
+def form_docx(path: Path) -> None:
+    """A Word form, produced by LibreOffice from HTML (python-docx is not a dependency)."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        html = Path(tmp) / "form.html"
+        html.write_text(
+            "<html><body><h1>ACTE D ENGAGEMENT</h1><p>Le soussigne s engage a executer les "
+            "prestations du lot 1 conformement au cahier des prescriptions speciales.</p>"
+            "</body></html>"
+        )
+        subprocess.run(
+            [
+                "soffice",
+                "--headless",
+                "--convert-to",
+                "docx:MS Word 2007 XML",
+                "--outdir",
+                tmp,
+                str(html),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=180,
+        )
+        shutil.copy(Path(tmp) / "form.docx", path)
+
+
+def plan_jpeg(path: Path) -> None:
+    from PIL import ImageDraw, ImageFont
+
+    img = Image.new("L", (1600, 900), 255)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((100, 150, 1500, 800), outline=0, width=6)
+    draw.text((200, 60), "PLAN RADIOLOGIE", font=ImageFont.truetype(FONT, 72), fill=0)
+    img.save(path, "JPEG", quality=90)
+
+
+def dossier_zip(path: Path) -> None:
+    import zipfile
+
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w", zipfile.ZIP_DEFLATED) as z:
+        z.write(OUT / "plan.jpeg", "plan.jpeg")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.write(OUT / "born_digital.pdf", "AO-TEST/CPS.pdf")
+        z.write(OUT / "scanned.pdf", "AO-TEST/scan/avis.pdf")
+        z.write(OUT / "bpu.xlsx", "AO-TEST/BPU.xlsx")
+        z.write(OUT / "form.docx", "AO-TEST/AE.docx")
+        z.writestr("AO-TEST/annexes.zip", inner.getvalue())
+        z.writestr("__MACOSX/AO-TEST/._CPS.pdf", b"junk")
+        z.writestr("AO-TEST/readme.txt", "notes")
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     bd = OUT / "born_digital.pdf"
@@ -147,6 +219,10 @@ def main() -> None:
     corrupt(bd, OUT / "corrupt.pdf")
     _text_scan(OUT / "french_scan.pdf", FRENCH, rtl=False)
     _text_scan(OUT / "arabic_scan.pdf", ARABIC, rtl=True)
+    bpu_xlsx(OUT / "bpu.xlsx")
+    form_docx(OUT / "form.docx")
+    plan_jpeg(OUT / "plan.jpeg")
+    dossier_zip(OUT / "dossier.zip")
     for p in sorted(OUT.glob("*.pdf")):
         print(f"{p.name}: {p.stat().st_size} bytes")
 

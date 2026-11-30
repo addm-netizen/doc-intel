@@ -15,10 +15,12 @@ dependencies = [
   "httpx",
   "python-ulid",
   "pydantic>=2",
+  "openpyxl",
+  "xlrd",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff", "reportlab", "pikepdf", "Pillow"]
+dev = ["pytest", "ruff", "reportlab", "pikepdf", "Pillow", "xlwt"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

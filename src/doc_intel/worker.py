@@ -4,27 +4,27 @@ import json
 import logging
 from collections.abc import Callable
 from datetime import datetime
-from importlib.metadata import version
 
 from liteparse import LiteParse, ParseError, ParseTimeoutError
 
-from .chunker import chunk_pages
+from .archive import Entry
 from .config import Settings
+from .dossier import (
+    DPI,
+    OCR_BACKEND,
+    JobFailure,
+    check_parsed,
+    chunks_for,
+    parse_any,
+    parser_info,
+    process_dossier,
+)
 from .models import Job, JobError, utcnow
 from .store import Store
-from .tokens import get_token_counter
 
 log = logging.getLogger(__name__)
 
-OCR_BACKEND = "ocria-nano"
-DPI = 250
-
-
-class JobFailure(Exception):
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
+__all__ = ["DPI", "OCR_BACKEND", "JobFailure", "build_parser", "classify_error", "process_job"]
 
 
 def build_parser(settings: Settings) -> LiteParse:
@@ -35,10 +35,12 @@ def build_parser(settings: Settings) -> LiteParse:
         keep_headers_footers=False,
         continue_on_page_error=True,
         ocr_failure_fatal=False,
-        num_workers=settings.worker_cpu,
+        # Up to dossier_parallel_files files parse at once (one pool process each), and the
+        # container's cores are shared between them.
+        num_workers=max(1, settings.worker_cpu // max(1, settings.dossier_parallel_files)),
         dpi=DPI,
         max_pages=settings.max_pages + 1,
-        pool_size=1,
+        pool_size=max(1, settings.dossier_parallel_files),
         parse_timeout=settings.parse_timeout_s,
         quiet=True,
     )
@@ -62,10 +64,11 @@ def _build_result(job: Job, parsed, chunks, duration_ms: int) -> dict:
     return {
         "job_id": job.job_id,
         "metadata": job.metadata,
+        "schema": "1",
         "document": {
             "filename": job.filename,
             "total_pages": parsed.total_pages,
-            "parser": {"liteparse": version("liteparse"), "ocr_backend": OCR_BACKEND, "dpi": DPI},
+            "parser": parser_info(),
         },
         "chunks": [c.to_dict(job.job_id) for c in chunks],
         "markdown": parsed.text,
@@ -93,22 +96,14 @@ def process_job(
     result = None
     failure: JobFailure | None = None
     try:
-        parsed = parser.parse(store.read_pdf(job_id))
-        total_pages = parsed.total_pages
-        if total_pages > settings.max_pages:
-            raise JobFailure(
-                "too_many_pages",
-                f"the PDF has {total_pages} pages; the limit is {settings.max_pages}",
-            )
-        if not any(p.text.strip() for p in parsed.pages):
-            raise JobFailure("ocr_failed", "no readable text was found on any page")
-        chunks = chunk_pages(
-            parsed.pages,
-            count_tokens=get_token_counter(settings.tokenizer),
-            min_tokens=settings.min_chunk_tokens,
-            max_tokens=settings.max_chunk_tokens,
-        )
-        result = (parsed, chunks)
+        data = store.read_pdf(job_id)  # the upload, whatever its kind
+        if job.kind == "zip":
+            result, total_pages = process_dossier(job, data, parser, settings)
+        else:
+            parsed = parse_any(Entry(job.filename, job.filename, job.kind, data, "ok"), parser)
+            total_pages = parsed.total_pages
+            check_parsed(parsed, settings, "the PDF" if job.kind == "pdf" else "the file")
+            result = (parsed, chunks_for(parsed, settings))
     except Exception as exc:  # every failure ends the job; nothing escapes
         failure = classify_error(exc)
         if failure.code == "internal_error":
@@ -121,7 +116,11 @@ def process_job(
         current = store.get_job(job_id)
         if current is None or current.is_terminal:
             return
-        store.write_result(job_id, _build_result(current, *result, duration_ms))
+        if isinstance(result, dict):  # ZIP dossier, schema 2
+            result["stats"]["duration_ms"] = duration_ms
+        else:
+            result = _build_result(current, *result, duration_ms)
+        store.write_result(job_id, result)
         made_terminal = store.transition(job_id, "succeeded", **common)
     else:
         error = JobError(code=failure.code, message=failure.message)

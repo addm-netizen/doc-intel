@@ -84,9 +84,11 @@ def test_create_job_202(env):
     assert store.read_pdf(body["job_id"]) == PDF
 
 
-def test_rejects_non_pdf_415(env):
+def test_rejects_unknown_type_415(env):
     client, _, spawned = env
-    assert post_job(client, data=b"hello").status_code == 415
+    r = post_job(client, data=b"hello")
+    assert r.status_code == 415
+    assert "zip" in r.json()["detail"]
     assert spawned == []
 
 
@@ -198,3 +200,47 @@ def test_healthz_accepts_post_so_it_can_be_a_webhook_sink(env):
     client, _, _ = env
     r = client.post("/healthz", content=b'{"event":"job.succeeded"}')
     assert r.status_code == 200
+
+
+def _zip_with_pdf() -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("AO/CPS.pdf", PDF)
+    return buf.getvalue()
+
+
+def _xlsx() -> bytes:
+    import io
+
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    wb.active["A1"] = "x"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("make", "name", "kind"),
+    [
+        (_zip_with_pdf, "dossier.zip", "zip"),
+        (_xlsx, "bpu.xlsx", "xlsx"),
+        (lambda: b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"x" * 50, "AE.doc", "doc"),
+        (lambda: b"\xff\xd8\xff\xe0" + b"x" * 50, "plan.jpeg", "image"),
+        (lambda: PDF, "cps.pdf", "pdf"),
+    ],
+)
+def test_accepts_dossier_types(env, make, name, kind):
+    client, store, _ = env
+    r = client.post(
+        "/v1/jobs",
+        files={"file": (name, make(), "application/octet-stream")},
+        data={"webhook_url": HOOK},
+        headers=AUTH,
+    )
+    assert r.status_code == 202, r.text
+    assert store.get_job(r.json()["job_id"]).kind == kind

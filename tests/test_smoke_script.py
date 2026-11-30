@@ -25,7 +25,12 @@ def make_client(outcome: str):
 
     def fake_worker(job_id: str) -> None:  # finishes the job instantly
         if outcome == "succeeded":
-            store.write_result(job_id, {"job_id": job_id, "chunks": [TABLE_CHUNK]})
+            if store.get_job(job_id).kind == "zip":
+                files = [{"file_name": f"f{i}.pdf", "status": "parsed"} for i in range(5)]
+                res = {"job_id": job_id, "schema": "2", "files": files, "chunks": [TABLE_CHUNK]}
+            else:
+                res = {"job_id": job_id, "chunks": [TABLE_CHUNK]}
+            store.write_result(job_id, res)
             store.transition(job_id, "succeeded", finished_at=datetime.now(UTC))
             store.update_job(job_id, webhook={"status": "delivered", "attempts": 1})
         else:
@@ -59,3 +64,22 @@ def test_smoke_rejects_wrong_key():
     client, _ = make_client("succeeded")
     with pytest.raises(smoke_test.SmokeFailure, match="401"):
         smoke_test.smoke(client, "https://testserver", "wrong", b"%PDF-1.7 x", sleep=lambda s: None)
+
+
+def _zip() -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("AO/CPS.pdf", b"%PDF-1.7 x")
+    return buf.getvalue()
+
+
+def test_smoke_checks_zip_dossier():
+    client, store = make_client("succeeded")
+    summary = smoke_test.smoke(
+        client, "https://testserver", "k", b"%PDF-1.7 x", zip_bytes=_zip(), sleep=lambda s: None
+    )
+    assert summary["dossier"] == {"status": "succeeded", "parsed_files": 5, "table_chunks": 1}
+    assert list(store.list_jobs()) == []

@@ -148,6 +148,45 @@ curl -X DELETE "$BASE/v1/jobs/$JOB_ID" -H "Authorization: Bearer $KEY"   # 204
 Source PDFs are deleted as soon as a job finishes; results and records after
 `RETENTION_DAYS` (7).
 
+## Dossiers (ZIP) and other file types
+
+`POST /v1/jobs` also accepts a **ZIP dossier** (nested ZIPs included), and single
+Excel (`.xlsx`, `.xls`), Word (`.docx`, `.doc`, `.odt`) and image (`.png`, `.jpg`,
+`.jpeg`, `.tif`, `.tiff`) files. Inside a ZIP:
+
+- junk is ignored (`__MACOSX/`, `.DS_Store`, `Thumbs.db`, `~$…`, empty files);
+- PDFs and images go through liteparse + OCRia-nano-1, Excel sheets are read natively
+  (one page per sheet, as a table), Word files are converted with LibreOffice first;
+- files are parsed 4 at a time; one unreadable file never fails the dossier;
+- every file is listed in the result, with `status` `parsed`, `failed` or `skipped`
+  and an `error.code` (`unsupported_type`, `encrypted`, `corrupt`, `too_many_pages`,
+  `ocr_failed`, `timeout`, `parse_error`).
+
+A ZIP job's result has `"schema": "2"`:
+
+```json
+{
+  "schema": "2",
+  "document": {"filename": "AO-123.zip", "kind": "zip", "total_pages": 239, "parser": {...}},
+  "files": [
+    {"file_name": "CPS.pdf", "path": "AO-123/CPS.pdf", "kind": "pdf", "status": "parsed",
+     "error": null, "total_pages": 189,
+     "pages": [{"page": 1, "label": "1", "text": "...page markdown..."}],
+     "markdown": "...", "warnings": []},
+    {"file_name": "notes.txt", "kind": "unsupported", "status": "skipped",
+     "error": {"code": "unsupported_type", "message": "unsupported type"}}
+  ],
+  "chunks": [{"id": "job_…:0:0007", "file_name": "CPS.pdf", "path": "AO-123/CPS.pdf", ...}],
+  "markdown": "# CPS.pdf\n\n...",
+  "warnings": [{"file": "notes.txt", "page": null, "message": "notes.txt not read (...)"}],
+  "stats": {"files": 9, "parsed": 9, "chunks": 340, "duration_ms": 18000}
+}
+```
+
+Single-file jobs keep the original result shape (plus `"schema": "1"`). A dossier fails
+as a whole only for `corrupt`, `too_large`, `zip_bomb`, `too_many_pages`
+(`MAX_DOSSIER_PAGES`) or `no_readable_files`.
+
 ## Webhooks
 
 ```json
@@ -195,6 +234,11 @@ def verify(secret: str, body: bytes, header: str, tolerance_s: int = 300) -> boo
 | `MIN_CONTAINERS` / `MAX_CONTAINERS` | 0 / 10 | set `MIN_CONTAINERS=1` to remove cold starts |
 | `WEBHOOK_HOST_ALLOWLIST` | empty (any) | comma-separated allowed webhook hosts |
 | `PUBLIC_BASE_URL` | Modal web URL | base for `result_url` |
+| `MAX_ZIP_FILES` / `MAX_UNZIPPED_MB` | 200 / 500 | ZIP limits |
+| `ZIP_MAX_DEPTH` / `ZIP_MAX_RATIO` | 3 / 200 | nested ZIP depth, zip-bomb ratio |
+| `MAX_DOSSIER_PAGES` | 3000 | page limit for a whole dossier |
+| `DOSSIER_TIMEOUT_S` | 900 | time limit for a whole dossier |
+| `DOSSIER_PARALLEL_FILES` | 4 | files parsed at once (cores are shared between them) |
 
 Secrets live in the Modal secret `doc-intel-secrets` (written by the deploy workflow
 from the `DOC_INTEL_*` GitHub secrets); the other variables are read from the
@@ -210,6 +254,7 @@ pytest                      # unit tests
 pytest -m integration       # real-model tests on tests/fixtures
 python scripts/make_fixtures.py                        # regenerate fixtures
 python scripts/eval_dump.py my.pdf --out eval_out      # inspect Markdown + layout blocks
+python scripts/run_dossier.py my.zip --out local/results/my.json   # full pipeline, locally
 modal run scripts/benchmark.py --pdf tests/fixtures/scanned.pdf --pages 100 --cpu 4,8
 ```
 
