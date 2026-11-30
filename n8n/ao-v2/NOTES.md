@@ -40,6 +40,12 @@ User preferences: none saved (checked 2026-11-30).
   now say "no tools" (Flash Lite wandered through workspace tools) and BPU gives bare lot
   numbers. Budget guardrails kept: $0.15 per session, $10 per month per agent.
 
+- Gemini 3.8 Flash and 3.6 Flash then failed with Google "model is currently experiencing
+  high demand" (3 retries over ~3 min, runs 690/691). Owner chose to fall back to
+  `gemini-3.5-flash-lite` for now. Run 693 (Flash Lite, no-tools prompts): 56.4k in /
+  12.3k out ≈ $0.048, 49 s; 4 risks, 4 lots, 13 BPU lines. The Analyste still calls the
+  runtime's built-in tools (get_environment, workspace write/read) despite the prompt.
+
 ## Model facts (discover_agent_assets, 2026-11-30)
 - `deepseek-flash` = DeepSeek V4.1 Flash: context 1,048,576 tokens, output 393,216;
   cost per 1M tokens: input $0.15, output $0.60, cache read $0.003.
