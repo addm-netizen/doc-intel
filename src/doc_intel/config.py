@@ -56,10 +56,11 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
             kwargs[name] = int(raw)
         except ValueError:
             raise ValueError(f"{name.upper()} must be an integer, got {raw!r}") from None
+    # Empty values mean "use the default": CI passes unset variables as "".
     for name in _SETS:
-        if (raw := env.get(name.upper())) is not None:
+        if raw := env.get(name.upper()):
             kwargs[name] = _split(raw)
     for name in _STRS:
-        if (raw := env.get(name.upper())) is not None:
+        if raw := env.get(name.upper()):
             kwargs[name] = raw.rstrip("/") if name == "public_base_url" else raw
     return Settings(**kwargs)

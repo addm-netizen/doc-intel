@@ -30,3 +30,13 @@ def test_overrides_and_lists():
 def test_bad_int_raises():
     with pytest.raises(ValueError, match="MAX_PAGES"):
         load_settings({"MAX_PAGES": "ten"})
+
+
+def test_empty_values_mean_default():
+    """CI passes unset GitHub variables as empty strings; they must not override defaults."""
+    env = {name: "" for name in ("TOKENIZER", "PUBLIC_BASE_URL", "MAX_PAGES", "API_KEYS")}
+    s = load_settings(env)
+    assert s.tokenizer == "estimate"
+    assert s.public_base_url == ""
+    assert s.max_pages == 500
+    assert s.api_keys == frozenset()
