@@ -4,19 +4,64 @@
 // Adapted from v1-assembler.js: the two table reads are replaced by the merged batch outputs.
 
 const arr = (v) => (Array.isArray(v) ? v : v ? [v] : []);
-const parseText = (raw) => {
+// Closes the brackets a model left unbalanced: a wrong closer (']' forgotten before '}'),
+// or a reply cut off before the end. Text inside strings is left untouched.
+function repairJson(s) {
+  const out = [];
+  const stack = [];
+  let inStr = false;
+  let esc = false;
+  for (const c of s) {
+    if (inStr) {
+      out.push(c);
+      if (esc) esc = false;
+      else if (c === '\\') esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') inStr = true;
+    else if (c === '{' || c === '[') stack.push(c === '{' ? '}' : ']');
+    else if (c === '}' || c === ']') {
+      if (!stack.includes(c)) continue; // stray closer
+      while (stack[stack.length - 1] !== c) out.push(stack.pop());
+      stack.pop();
+    }
+    out.push(c);
+  }
+  let text = out.join('');
+  if (inStr) text += '"';
+  return text.replace(/,\s*$/, '') + stack.reverse().join('');
+}
+
+// Text answer -> { value, repaired }. Fenced or wrapped JSON is accepted.
+function parseText(raw) {
   raw = String(raw || '');
-  return JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
-};
+  const start = raw.indexOf('{');
+  if (start < 0) throw new Error('no JSON object');
+  const strict = raw.slice(start, raw.lastIndexOf('}') + 1);
+  try {
+    return { value: JSON.parse(strict), repaired: false };
+  } catch (err) {
+    // the whole tail first (keeps a reply cut off at the end), then up to the last }
+    for (const candidate of [raw.slice(start).replace(/\s*`{3}\s*$/, ''), strict]) {
+      try {
+        return { value: JSON.parse(repairJson(candidate)), repaired: true };
+      } catch (e) {
+        // try the next candidate
+      }
+    }
+    throw err;
+  }
+}
 const errText = (e) => (typeof e === 'string' ? e : (e && (e.message || e.description)) || JSON.stringify(e));
 
-// One Message-an-Agent item -> { ok, value | error }.
+// One Message-an-Agent item -> { ok, value, repaired | error }.
 function agentValue(json) {
   json = json || {};
   if (json.error) return { ok: false, error: errText(json.error) };
   if (json.structuredOutput && typeof json.structuredOutput === 'object') return { ok: true, value: json.structuredOutput };
   try {
-    return { ok: true, value: parseText(json.text || json.output) };
+    return { ok: true, ...parseText(json.text || json.output) };
   } catch (err) {
     return { ok: false, error: `réponse illisible : ${String(json.text || '').slice(0, 200)}` };
   }
@@ -45,6 +90,7 @@ export function assemble({ analyste, lotsBatches, bpuBatches, router, runId }) {
   const an = agentValue(analyste);
   const a = an.ok ? { ...an.value } : { warnings: [`Réponse de l'Analyste illisible ou en erreur : ${an.error}`] };
   a.warnings = [...arr(a.warnings), ...arr(router.warnings)];
+  if (an.repaired) a.warnings.push("Réponse de l'Analyste réparée (JSON mal fermé) : vérifier la fin de l'analyse.");
 
   const lotMap = new Map();
   for (const item of arr(lotsBatches)) {

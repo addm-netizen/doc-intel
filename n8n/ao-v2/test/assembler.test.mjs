@@ -124,3 +124,29 @@ test('rows for tables', () => {
   assert.deepEqual(Object.keys(out.bpuRows[0]), ['runId', 'lot', 'groupe', 'numero', 'parent', 'designation', 'unite', 'quantite', 'prix_unitaire', 'prix_total', 'source']);
   assert.equal(out.files, JSON.stringify(router.files));
 });
+
+test('analyste text with a wrong closer is repaired', () => {
+  // seen on run 686: the warnings array closed with } instead of ]}
+  const input = base();
+  input.analyste = { text: '{"ao_identity":{"ao_reference":"AO 12/2026"},"risks":[],"warnings":["a","b"}' };
+  const r = JSON.parse(assemble(input).result_json);
+  assert.equal(r.ao_identity.ao_reference, 'AO 12/2026');
+  assert.ok(r.warnings.includes('a') && r.warnings.includes('b'));
+  assert.ok(r.warnings.some((w) => w.includes('réparée')));
+});
+
+test('truncated analyste text is closed', () => {
+  const input = base();
+  input.analyste = { text: '```json\n{"ao_identity":{"ao_reference":"AO 9"},"warnings":["coupé", "fin du te' };
+  const r = JSON.parse(assemble(input).result_json);
+  assert.equal(r.ao_identity.ao_reference, 'AO 9');
+  assert.ok(r.warnings.includes('coupé'));
+});
+
+test('valid text answer is not flagged as repaired', () => {
+  const input = base();
+  input.analyste = { text: 'Voici :\n```json\n{"ao_identity":{"ao_reference":"AO 1"},"warnings":[]}\n```' };
+  const r = JSON.parse(assemble(input).result_json);
+  assert.equal(r.ao_identity.ao_reference, 'AO 1');
+  assert.ok(!r.warnings.some((w) => w.includes('réparée')));
+});

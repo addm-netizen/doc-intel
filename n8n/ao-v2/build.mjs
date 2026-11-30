@@ -56,12 +56,15 @@ const listCode = (field) => `return $('Router').first().json.${field}.map((r) =>
 
 const schema = (name) => JSON.stringify(JSON.parse(read(`./schemas/${name}.json`)));
 
+// schemaName = null: plain text answer, parsed (and repaired if needed) by the Assembler.
+// The Analyste's ~10k-token answer once came back with one bracket wrong and n8n's
+// structured-output check dropped the whole reply (run 686).
 const agentParams = (agent, message, sessionSuffix, schemaName, invokeMode) => ({
   agentId: { __rl: true, mode: 'id', value: AGENTS[agent] },
   message,
-  useStructuredOutput: true,
-  schemaType: 'manual',
-  outputSchema: schema(schemaName),
+  ...(schemaName
+    ? { useStructuredOutput: true, schemaType: 'manual', outputSchema: schema(schemaName) }
+    : { useStructuredOutput: false }),
   advanced: {
     enableStreaming: false,
     invokeMode,
@@ -222,6 +225,8 @@ const savePages = node({
   version: 1.1,
   config: {
     name: 'Enregistrer les pages',
+    onError: 'continueRegularOutput',
+    alwaysOutputData: true,
     parameters: { resource: 'row', operation: 'insert', dataTableId: { __rl: true, mode: 'id', value: ${S(TABLES.pages)}, cachedResultName: 'AO Pages' }, columns: { mappingMode: 'autoMapInputData', value: {} }, options: { optimizeBulk: true } }
   },
   output: [{}]
@@ -234,7 +239,7 @@ const analyste = node({
     name: 'Analyste',
     executeOnce: true,
     onError: 'continueRegularOutput',
-    parameters: ${S(agentParams('analyste', "={{ $('Router').first().json.analyste.message }}", 'analyste', 'analyste', 'allItems'))}
+    parameters: ${S(agentParams('analyste', "={{ $('Router').first().json.analyste.message }}", 'analyste', null, 'allItems'))}
   },
   output: [{ text: '', structuredOutput: {}, usage: null }]
 });
@@ -377,6 +382,8 @@ export default workflow('ao-analyse-v2', 'AO · Analyse v2')
   .to(jobCreated
     .onTrue(jobStatus.to(jobState
       .onCase(0, getResult.to(routerNode)
+        .to(pagesList)
+        .to(savePages)
         .to(analyste)
         .to(lotsList)
         .to(lotsAgent)
@@ -387,9 +394,6 @@ export default workflow('ao-analyse-v2', 'AO · Analyse v2')
       .onCase(2, failure)
       .onCase(3, pause.to(jobStatus))))
     .onFalse(failure))
-  .add(routerNode)
-  .to(pagesList)
-  .to(savePages)
   .add(assembler)
   .to(lotsRows)
   .to(saveLots)

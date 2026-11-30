@@ -16,7 +16,7 @@ User preferences: none saved (checked 2026-11-30).
   `a2fdf6c6-a064-428a-96cc-f3b89b062679`.
 
 ## v2 artifacts
-- Agent `AO · Analyste v2` `mJKsQYpsk6Rbw5IH` (draft, valid)
+- Agent `AO · Analyste v2` `mJKsQYpsk6Rbw5IH` (draft, valid; answers in plain JSON text since run 686)
 - Agent `AO · Lots v2` `2rJGbYXAwyzapxdC` (draft, valid)
 - Agent `AO · BPU v2` `5evdb9vA1FKHD5C9` (draft, valid)
 - Workflow `AO · Analyse v2` `RQDHuBh77OvqwPNl` (not published; form path `ao-analyse`)
