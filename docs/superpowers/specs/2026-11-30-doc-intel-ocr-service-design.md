@@ -5,7 +5,8 @@ Status: draft, awaiting approval
 
 ## 1. Intent
 
-Customers of our app upload PDFs. The app sends each PDF to this service
+This is the owner's own project, not a commercial product. Users upload
+PDFs in the owner's app, which sends each PDF to this service
 over HTTP. The service reads every page — native text where the PDF has a
 text layer, OCR with **OCRia-nano-1** (`llamaindex/OCRia-nano-1`, run
 through the `liteparse` library) where it doesn't — and turns the document
@@ -92,8 +93,9 @@ from the design sandbox.)
 - **Licence:** liteparse is Apache-2.0; the model weights are licensed
   separately (same terms as OCRia-1: free for organisations under $2M in
   both revenue and funding; products competing with LlamaParse/LlamaCloud
-  need a commercial licence). Our use — RAG inside our own app — is assumed
-  non-competing. **Owner must confirm before production.**
+  need a commercial licence). **Owner confirmed:** personal project, not
+  sold, no subscriptions — within the free terms. Modal is used only for
+  fast on-demand compute.
 
 ## 6. Approaches considered
 
@@ -416,6 +418,8 @@ Fixtures must not contain customer data; use public sample PDFs.
 ## 8. Decided by the owner
 
 - Model: OCRia-nano-1 via liteparse; CPU only.
+- Personal project, not sold: licence is fine; no data-residency or
+  compliance rules; Modal chosen purely for fast on-demand instances.
 - Purpose: RAG search; customers upload PDFs in the owner's app, which
   sends them as binary HTTP uploads.
 - Async: job ID + webhook.
@@ -446,11 +450,11 @@ Fixtures must not contain customer data; use public sample PDFs.
 
 - **Quality on French/Arabic scanned tenders** is unmeasured. The plan puts
   the evaluation **first** (`eval_dump.py` + benchmark on sample documents,
-  owner-supplied and not committed), before the service is built around
+  public sample PDFs to start, the owner's own documents when available,
+  never committed), before the service is built around
   the model. The OCR engine is a config value (`OCR_BACKEND`, default
   `ocria-nano`, alternative `tesseract`) so switching needs no code change.
   Launch bar (designer's proposal): on a hand-checked sample, body text
   readable with only occasional character errors, headings detected, and
   tables intact with the right rows and columns.
-- **Licence** confirmation (section 5).
 - Modal `Dict` entry expiry/limits: confirm they exceed `RETENTION_DAYS`.
