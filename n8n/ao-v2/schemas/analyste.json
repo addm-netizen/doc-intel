@@ -713,11 +713,11 @@
     },
     "lots_resume": {
       "type": "string",
-      "description": "1 à 3 phrases : nombre de lots, montants et cautions cumulés. Le détail des lots est enregistré avec enregistrer_lots."
+      "description": "1 à 3 phrases : nombre de lots, montants et cautions cumulés. Le détail des lots est extrait par un autre agent."
     },
     "bpu_resume": {
       "type": "string",
-      "description": "Une phrase : état du bordereau. Les lignes sont enregistrées avec enregistrer_bpu."
+      "description": "Une phrase : état du bordereau (vierge, estimation ou rempli). Les lignes sont extraites par un autre agent."
     },
     "warnings": {
       "type": "array",

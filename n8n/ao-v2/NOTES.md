@@ -19,6 +19,13 @@ User preferences: none saved (checked 2026-11-30).
 - Agent `AO · Analyste v2` `mJKsQYpsk6Rbw5IH` (draft, valid)
 - Agent `AO · Lots v2` `2rJGbYXAwyzapxdC` (draft, valid)
 - Agent `AO · BPU v2` `5evdb9vA1FKHD5C9` (draft, valid)
+- Workflow `AO · Analyse v2` `RQDHuBh77OvqwPNl` (not published; form path `ao-analyse`)
+  https://tatifar847.app.n8n.cloud/workflow/RQDHuBh77OvqwPNl
+  Built from `dist/workflow.js` (`node n8n/ao-v2/build.mjs`). Saved in steps: skeleton via
+  create_workflow_from_code, then Router/Assembler/Erreur code and the three output schemas
+  via update_workflow (setNodeParameter). The saved copy matches `dist/workflow.js` except
+  that the Router's `[\u0300-\u036f]` escape is stored as the literal combining characters
+  (same regex range).
 - Instance URL: https://tatifar847.app.n8n.cloud
 
 ## Model facts (discover_agent_assets, 2026-11-30)
