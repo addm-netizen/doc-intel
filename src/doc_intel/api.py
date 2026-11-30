@@ -1,0 +1,144 @@
+"""HTTP API (spec §7.2)."""
+
+import hmac
+import json
+from collections.abc import Callable
+from datetime import timedelta
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.responses import JSONResponse, Response
+
+from .config import Settings
+from .models import Job, new_job_id, utcnow
+from .store import Store
+
+IDEMPOTENCY_WINDOW = timedelta(hours=24)
+MAX_METADATA_BYTES = 4096
+_READ_CHUNK = 1024 * 1024
+
+
+def _accepted(job: Job) -> JSONResponse:
+    body = {"job_id": job.job_id, "status": job.status, "created_at": job.created_at.isoformat()}
+    return JSONResponse(status_code=202, content=body)
+
+
+def _check_webhook(url: str, allowlist: frozenset[str]) -> None:
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname:
+        raise HTTPException(422, "webhook_url must be an https URL")
+    if allowlist and parts.hostname not in allowlist:
+        raise HTTPException(422, f"webhook host {parts.hostname!r} is not allowed")
+
+
+def _parse_metadata(raw: str | None) -> dict:
+    if raw is None or raw == "":
+        return {}
+    if len(raw.encode()) > MAX_METADATA_BYTES:
+        raise HTTPException(422, "metadata must be at most 4 KB")
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        raise HTTPException(422, "metadata must be a JSON object") from None
+    if not isinstance(value, dict):
+        raise HTTPException(422, "metadata must be a JSON object")
+    return value
+
+
+async def _read_limited(upload: UploadFile, limit: int) -> bytes:
+    data = bytearray()
+    while chunk := await upload.read(_READ_CHUNK):
+        data.extend(chunk)
+        if len(data) > limit:
+            raise HTTPException(413, f"file is larger than {limit // (1024 * 1024)} MB")
+    return bytes(data)
+
+
+def create_app(
+    *,
+    store: Store,
+    settings: Settings,
+    spawn_job: Callable[[str], None],
+    clock=utcnow,
+) -> FastAPI:
+    app = FastAPI(title="doc-intel", version="0.1.0")
+    max_bytes = settings.max_file_mb * 1024 * 1024
+
+    def require_key(authorization: str | None = Header(default=None)) -> None:
+        token = ""
+        if authorization and authorization.startswith("Bearer "):
+            token = authorization[len("Bearer ") :].strip()
+        ok = False
+        for key in settings.api_keys:  # constant-time compare against every key
+            ok |= hmac.compare_digest(token.encode(), key.encode())
+        if not token or not ok:
+            raise HTTPException(401, "invalid or missing API key")
+
+    def load(job_id: str) -> Job:
+        job = store.get_job(job_id)
+        if job is None:
+            raise HTTPException(404, "job not found")
+        return job
+
+    @app.get("/healthz")
+    def healthz() -> dict:
+        return {"status": "ok"}
+
+    v1 = APIRouter(prefix="/v1", dependencies=[Depends(require_key)])
+
+    @v1.post("/jobs", status_code=202)
+    async def create_job(
+        file: UploadFile | None = File(default=None),
+        webhook_url: str | None = Form(default=None),
+        metadata: str | None = Form(default=None),
+        idempotency_key: str | None = Header(default=None),
+    ):
+        if file is None:
+            raise HTTPException(422, "file is required")
+        if not webhook_url:
+            raise HTTPException(422, "webhook_url is required")
+        _check_webhook(webhook_url, settings.webhook_host_allowlist)
+        meta = _parse_metadata(metadata)
+        if idempotency_key:
+            existing = store.find_by_idempotency_key(idempotency_key, IDEMPOTENCY_WINDOW)
+            if existing is not None:
+                return _accepted(existing)
+        data = await _read_limited(file, max_bytes)
+        if not data.startswith(b"%PDF-"):
+            raise HTTPException(415, "file is not a PDF")
+        job = Job(
+            job_id=new_job_id(),
+            status="queued",
+            filename=file.filename or "document.pdf",
+            size_bytes=len(data),
+            metadata=meta,
+            webhook_url=webhook_url,
+            created_at=clock(),
+            idempotency_key=idempotency_key or None,
+        )
+        store.create_job(job, data)
+        spawn_job(job.job_id)
+        return _accepted(job)
+
+    @v1.get("/jobs/{job_id}")
+    def get_job(job_id: str) -> dict:
+        return load(job_id).model_dump(mode="json", exclude={"idempotency_key"})
+
+    @v1.get("/jobs/{job_id}/result")
+    def get_result(job_id: str):
+        job = load(job_id)
+        if job.status != "succeeded":
+            raise HTTPException(409, f"job is {job.status}; the result is not available")
+        result = store.read_result(job_id)
+        if result is None:
+            raise HTTPException(404, "result not found")
+        return JSONResponse(result)
+
+    @v1.delete("/jobs/{job_id}", status_code=204)
+    def delete_job(job_id: str) -> Response:
+        load(job_id)
+        store.delete_job(job_id)
+        return Response(status_code=204)
+
+    app.include_router(v1)
+    return app
