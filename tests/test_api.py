@@ -192,3 +192,9 @@ def test_upload_handler_does_not_block_event_loop(env):
     endpoints = [e for path, methods, e in walk(client.app.routes) if path.endswith("/jobs")]
     assert endpoints, "POST /v1/jobs route not found"
     assert not any(inspect.iscoroutinefunction(e) for e in endpoints)
+
+
+def test_healthz_accepts_post_so_it_can_be_a_webhook_sink(env):
+    client, _, _ = env
+    r = client.post("/healthz", content=b'{"event":"job.succeeded"}')
+    assert r.status_code == 200

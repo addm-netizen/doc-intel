@@ -80,7 +80,8 @@ def create_app(
             raise HTTPException(404, "job not found")
         return job
 
-    @app.get("/healthz")
+    # POST is accepted too, so the deploy smoke test can use it as a webhook sink.
+    @app.api_route("/healthz", methods=["GET", "POST"])
     def healthz() -> dict:
         return {"status": "ok"}
 

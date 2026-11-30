@@ -33,17 +33,37 @@ sweeper (every 5 min): fails jobs stuck > 20 min   janitor (daily): purges after
 
 ## Setup
 
-1. Install and log in: `pip install modal && modal setup`.
-2. Create the secrets (pick your own values):
-   ```bash
-   modal secret create doc-intel-secrets API_KEYS=key-one,key-two WEBHOOK_SECRET=$(openssl rand -hex 32)
-   ```
-3. Deploy: `pip install -e . && modal deploy -m doc_intel.app`.
-   Modal prints the web URL (`https://<workspace>--doc-intel-web.modal.run`).
-4. GitHub: add repository secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`
-   (`modal token new`), and optionally repository variables to override settings
-   (`WORKER_CPU`, `MIN_CONTAINERS`, `MAX_PAGES`, `PUBLIC_BASE_URL`, …). Every push to
-   `main` runs lint + unit + real-model integration tests, then deploys.
+### Deploy from GitHub (no local Modal install needed)
+
+1. Get a Modal token: in the Modal dashboard, **Settings → API Tokens → New Token**
+   (or `modal token new` locally).
+2. In the GitHub repo, **Settings → Secrets and variables → Actions → New repository
+   secret**, add:
+
+   | Secret | Value |
+   |---|---|
+   | `MODAL_TOKEN_ID` | the token id (`ak-…`) |
+   | `MODAL_TOKEN_SECRET` | the token secret (`as-…`) |
+   | `DOC_INTEL_API_KEYS` | your API key(s), comma-separated — your app sends one as `Bearer` |
+   | `DOC_INTEL_WEBHOOK_SECRET` | a random string (`openssl rand -hex 32`); your app verifies webhooks with it |
+
+3. **Actions → deploy → Run workflow** (pick the branch), or push to `main`.
+   The workflow runs lint, unit and real-model tests, writes the Modal secret
+   `doc-intel-secrets` from the two `DOC_INTEL_*` secrets, deploys, and then smoke-tests
+   the live service (upload → result with a table chunk → webhook delivered → delete).
+   The web URL (`https://<workspace>--doc-intel-web.modal.run`) is in the deploy log.
+
+Optional: set any setting from the configuration table as a repository **variable**
+(`WORKER_CPU`, `MIN_CONTAINERS`, `MAX_PAGES`, …) to override its default.
+
+### Deploy from your machine
+
+```bash
+pip install -e . && modal setup
+modal secret create doc-intel-secrets API_KEYS=key-one,key-two WEBHOOK_SECRET=$(openssl rand -hex 32)
+modal deploy -m doc_intel.app
+DOC_INTEL_API_KEY=key-one python scripts/smoke_test.py
+```
 
 `PUBLIC_BASE_URL` (used for `result_url` in webhooks) defaults to the web function's
 Modal URL; set it only if you put the API behind your own domain.
@@ -176,8 +196,9 @@ def verify(secret: str, body: bytes, header: str, tolerance_s: int = 300) -> boo
 | `WEBHOOK_HOST_ALLOWLIST` | empty (any) | comma-separated allowed webhook hosts |
 | `PUBLIC_BASE_URL` | Modal web URL | base for `result_url` |
 
-Secrets live in the Modal secret `doc-intel-secrets`; the other variables are read
-from the environment of whoever runs `modal deploy` (or GitHub repository variables).
+Secrets live in the Modal secret `doc-intel-secrets` (written by the deploy workflow
+from the `DOC_INTEL_*` GitHub secrets); the other variables are read from the
+environment of whoever runs `modal deploy` (or from GitHub repository variables).
 
 ## Development
 

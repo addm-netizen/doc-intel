@@ -1,5 +1,7 @@
 name: deploy
 
+# Deploys on every push to main. Use "Run workflow" (workflow_dispatch) to deploy any
+# branch by hand, e.g. a pull request branch before merging.
 on:
   push:
     branches: [main]
@@ -12,18 +14,37 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment: production
     env:
       MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
-      # Non-secret settings: set them as GitHub "variables" to override defaults.
-      PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+      DOC_INTEL_API_KEYS: ${{ secrets.DOC_INTEL_API_KEYS }}
+      DOC_INTEL_WEBHOOK_SECRET: ${{ secrets.DOC_INTEL_WEBHOOK_SECRET }}
+      # Non-secret settings: set any of them as GitHub repository variables to override.
+      MAX_FILE_MB: ${{ vars.MAX_FILE_MB }}
+      MAX_PAGES: ${{ vars.MAX_PAGES }}
+      PARSE_TIMEOUT_S: ${{ vars.PARSE_TIMEOUT_S }}
+      STUCK_AFTER_MIN: ${{ vars.STUCK_AFTER_MIN }}
+      RETENTION_DAYS: ${{ vars.RETENTION_DAYS }}
+      MIN_CHUNK_TOKENS: ${{ vars.MIN_CHUNK_TOKENS }}
+      MAX_CHUNK_TOKENS: ${{ vars.MAX_CHUNK_TOKENS }}
       WORKER_CPU: ${{ vars.WORKER_CPU }}
+      WORKER_MEMORY_MB: ${{ vars.WORKER_MEMORY_MB }}
       MIN_CONTAINERS: ${{ vars.MIN_CONTAINERS }}
       MAX_CONTAINERS: ${{ vars.MAX_CONTAINERS }}
-      MAX_PAGES: ${{ vars.MAX_PAGES }}
       WEBHOOK_HOST_ALLOWLIST: ${{ vars.WEBHOOK_HOST_ALLOWLIST }}
+      PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+      TOKENIZER: ${{ vars.TOKENIZER }}
     steps:
+      - name: Check required secrets
+        run: |
+          missing=""
+          for name in MODAL_TOKEN_ID MODAL_TOKEN_SECRET DOC_INTEL_API_KEYS DOC_INTEL_WEBHOOK_SECRET; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -39,5 +60,13 @@ jobs:
         run: |
           python -c "from liteparse import models; models.pull('ocria-nano', quiet=True)"
           pytest -q -m integration
+      - name: Sync Modal secret from GitHub secrets
+        run: |
+          modal secret create doc-intel-secrets \
+            "API_KEYS=$DOC_INTEL_API_KEYS" "WEBHOOK_SECRET=$DOC_INTEL_WEBHOOK_SECRET" --force
       - name: Deploy to Modal
         run: modal deploy -m doc_intel.app
+      - name: Smoke test the live service
+        run: |
+          export DOC_INTEL_API_KEY="${DOC_INTEL_API_KEYS%%,*}"
+          python scripts/smoke_test.py
