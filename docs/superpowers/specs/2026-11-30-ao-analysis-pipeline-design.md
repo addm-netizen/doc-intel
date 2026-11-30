@@ -182,8 +182,15 @@ working):
 }
 ```
 
-Each chunk gains `file_name` (and `path`); ids become
-`<job_id>:<file_index>:<chunk_index>`. Webhook payload unchanged.
+Each chunk gains `file_name` (and `path`). **Single-file jobs stay exactly
+as today** (same result keys, chunk ids `<job_id>:NNNN`, `schema` key added
+only); multi-file (ZIP) jobs use ids `<job_id>:<file_index>:<chunk_index>`.
+Webhook payload unchanged. *(Designer's call: any existing single-PDF client,
+e.g. the owner's RAG app, keeps working unchanged.)*
+
+**Capacity:** a dossier parses at most `DOSSIER_PARALLEL_FILES=4` files at a
+time (bounded `map`), so one dossier cannot take all `MAX_CONTAINERS` and
+single-PDF jobs keep their latency. *(Designer's call.)*
 
 **Web/memory limits:** web container memory raised to 2 GiB for 50 MB ZIP
 uploads; `MAX_FILE_MB` applies to the ZIP itself.
@@ -226,8 +233,22 @@ Built alongside v1 in the same project (`g9eAgGpkvg3IlMqR`).
    - Emits `AO Pages` rows (`runId, fileName, page, section = piece type,
      text`) so the v1 result page features keep working.
 7. **Insert `AO Pages`**.
-8. **Three Message-an-Agent nodes in parallel** (`Analyste`, `Lots`, `BPU`),
-   structured output, session key `{{$execution.id}}-<agent>`:
+8. **Message-an-Agent calls in parallel** (`Analyste`, `Lots`, `BPU`),
+   structured output, session key `{{$execution.id}}-<agent>-<batch>`.
+   *(Designer's call, from the builder check: a single reply cannot hold
+   every lot article and every price line of a large dossier — v1's Lots
+   agent saved "quelques lots par tour" for that reason.)* So:
+   - **Analyste**: one call.
+   - **BPU**: one call per batch — per BPDE file or Excel sheet, further split
+     into page ranges of about `BPU_BATCH_LINES=120` estimated table rows.
+   - **Lots**: the `Router` finds lot boundaries in the CPS (`Lot n°`,
+     `LOT N`) and makes batches of `LOTS_PER_CALL=3` lots, each batch with the
+     CPS pages of those lots + the AVIS/RC lot table + matching BPDE pages;
+     one call per batch (one call when the market is not divided into lots).
+   - The workflow merges batches and dedupes: lots by `numero_lot` (last
+     wins), BPU lines by `lot|groupe|numero|designation` (as v1's Assembler).
+   - Lots and BPU inputs get the same token guard as the Analyste.
+   Schemas:
    - Analyste → the **v1 output schema, unchanged** (copied from the v1
      node).
    - Lots → `{ "lots": [ <lot object exactly as v1's AO · Lots instructions
@@ -274,8 +295,13 @@ Names: `AO · Analyste v2`, `AO · Lots v2`, `AO · BPU v2` while v1 exists.
 - Pick one real dossier the owner has already run in v1 (e.g. run 512).
 - Record v1 cost per run from the agents' session cost (n8n agent sessions)
   and v2 cost for the same dossier; report both, plus wall time.
-- Expected v2 input tokens ≈ dossier tokens × ~1.4 (Analyste gets most pages,
-  Lots CPS+BPDE, BPU BPDE), each sent once, no tool turns, no memory calls.
+- Expected v2 input tokens ≈ dossier tokens × ~1.5 (Analyste gets most pages,
+  Lots CPS+BPDE in batches with shared lot tables, BPU BPDE), no tool turns,
+  no memory calls.
+- The targets count **LLM spend only**; doc-intel Modal compute is reported
+  separately. Missing a target is **reported** to the owner with the numbers,
+  not a blocker. *(Designer's calls.)*
+- **Baseline dossier: provided by the owner** (see section 8).
 
 ### 7.6 Testing
 
@@ -305,6 +331,7 @@ Names: `AO · Analyste v2`, `AO · Lots v2`, `AO · BPU v2` while v1 exists.
 - Analyste + Lots + BPU agents rebuilt fully for low cost.
 - The existing prompts and JSON output schema define what is extracted.
 - Approach 1.
+- (Builder-check answers are added here once the owner gives them.)
 
 ## 9. Calls made by the designer (owner can override)
 
