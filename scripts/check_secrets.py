@@ -32,7 +32,14 @@ def diagnose(name: str, raw: str, prefix: str) -> list[str]:
         problems.append(f"{name} contains a space or line break inside it")
     if not value.startswith(prefix):
         other = "as-" if prefix == "ak-" else "ak-"
-        hint = " (looks like the ID and secret are swapped)" if value.startswith(other) else ""
+        hint = ""
+        if value.startswith(other):
+            hint = " (looks like the ID and secret are swapped)"
+        elif value.startswith(("wk-", "ws-")):
+            hint = (
+                " (this is a Modal Proxy Auth Token; deploying needs an API token from"
+                " Modal Settings > API Tokens)"
+            )
         problems.append(
             f"{name} should start with '{prefix}' but starts with '{value[:3]}'"
             f" (length {len(value)}){hint}"

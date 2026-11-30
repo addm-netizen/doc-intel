@@ -44,3 +44,8 @@ def test_report_never_contains_more_than_the_prefix():
 
 def test_empty_value():
     assert any("empty" in p for p in diagnose("MODAL_TOKEN_ID", "   ", "ak-"))
+
+
+def test_proxy_auth_tokens_are_named():
+    problems = diagnose("MODAL_TOKEN_ID", "wk-" + "x" * 22, "ak-")
+    assert any("Proxy Auth Token" in p and "API Tokens" in p for p in problems)
