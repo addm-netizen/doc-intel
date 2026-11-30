@@ -44,6 +44,7 @@ class Job(BaseModel):
     error: JobError | None = None
     webhook: WebhookState = Field(default_factory=WebhookState)
     idempotency_key: str | None = None
+    kind: str = "pdf"  # pdf, zip, xlsx, xls, docx, doc, odt, image
 
     @property
     def is_terminal(self) -> bool:

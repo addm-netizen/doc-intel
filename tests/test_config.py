@@ -40,3 +40,14 @@ def test_empty_values_mean_default():
     assert s.public_base_url == ""
     assert s.max_pages == 500
     assert s.api_keys == frozenset()
+
+
+def test_dossier_defaults():
+    s = load_settings({})
+    assert s.max_zip_files == 200
+    assert s.max_unzipped_mb == 500
+    assert s.zip_max_depth == 3
+    assert s.zip_max_ratio == 200
+    assert s.max_dossier_pages == 3000
+    assert s.dossier_timeout_s == 900
+    assert s.dossier_parallel_files == 4
