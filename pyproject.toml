@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "doc-intel"
+version = "0.1.0"
+description = "Async PDF OCR + structure-aware chunking for RAG, on Modal, using OCRia-nano-1 via liteparse"
+requires-python = ">=3.12"
+dependencies = [
+  "liteparse==2.21.4",
+  "modal==1.6.4",
+  "fastapi==0.165.0",
+  "python-multipart",
+  "httpx",
+  "python-ulid",
+  "pydantic>=2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "reportlab", "pikepdf", "Pillow"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: needs liteparse model installed"]
+addopts = "-m 'not integration'"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
