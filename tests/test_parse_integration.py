@@ -31,3 +31,27 @@ def test_born_digital_has_heading_and_table_blocks(parser):
 def test_scanned_page_text_recovered(parser):
     result = parser.parse((FIXTURES / "scanned.pdf").read_bytes())
     assert "Payment terms" in result.text
+
+
+def test_chunker_on_real_blocks(parser):
+    from doc_intel.chunker import chunk_pages
+    from doc_intel.tokens import estimate_tokens
+
+    result = parser.parse((FIXTURES / "born_digital.pdf").read_bytes())
+    chunks = chunk_pages(result.pages, count_tokens=estimate_tokens, min_tokens=50, max_tokens=800)
+    tables = [c for c in chunks if c.type == "table"]
+    assert len(tables) == 1
+    assert tables[0].heading_path == ["Contract", "Payment terms"]
+    assert tables[0].content.splitlines()[0] == "| Item | Qty | Price |"
+    assert {c.page_start for c in chunks} == {1, 2, 3}
+
+
+def test_chunker_joins_table_across_pages(parser):
+    from doc_intel.chunker import chunk_pages
+    from doc_intel.tokens import estimate_tokens
+
+    result = parser.parse((FIXTURES / "table.pdf").read_bytes())
+    chunks = chunk_pages(result.pages, count_tokens=estimate_tokens, min_tokens=50, max_tokens=800)
+    tables = [c for c in chunks if c.type == "table"]
+    assert all(c.content.splitlines()[0] == "| Item | Qty | Price |" for c in tables)
+    assert sum(len(c.content.splitlines()) - 2 for c in tables) == 60
