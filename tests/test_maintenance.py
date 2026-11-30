@@ -109,3 +109,64 @@ def test_sweeper_continues_after_cleanup_error():
     swept = sweep_stuck(store, SETTINGS, notified.append, NOW)
     assert sorted(swept) == ["a", "b"]
     assert sorted(notified) == ["a", "b"]
+
+
+def _backdate(path, when):
+    import os
+
+    os.utime(path, (when.timestamp(), when.timestamp()))
+
+
+def test_janitor_removes_files_whose_record_expired(tmp_path):
+    from doc_intel.maintenance import purge_orphan_files
+    from doc_intel.store import ModalStore
+
+    class Vol:
+        def commit(self):
+            pass
+
+        def reload(self):
+            pass
+
+    jobs: dict = {}
+    store = ModalStore(jobs=jobs, volume=Vol(), root=str(tmp_path))
+    h = timedelta(hours=1)
+    add(store, "expired", "succeeded", 10 * 24 * h, finished_ago=8 * 24 * h)
+    store.write_result("expired", {"x": 1})
+    add(store, "stale_upload", "queued", 2 * h)  # record lost, upload left behind
+    add(store, "new_upload", "queued", timedelta(minutes=1))  # upload racing its record
+    add(store, "live", "succeeded", 2 * h, finished_ago=h)
+    store.write_result("live", {"x": 2})
+    add(store, "old_result", "succeeded", 9 * 24 * h, finished_ago=8 * 24 * h)
+    store.write_result("old_result", {"x": 3})
+    for jid in ("expired", "stale_upload", "new_upload"):
+        del jobs[jid]  # Modal Dict entries expire after 7 idle days
+    for jid in ("expired", "stale_upload", "live", "old_result"):
+        _backdate(tmp_path / "uploads" / f"{jid}.pdf", NOW - 2 * h)
+    _backdate(tmp_path / "uploads" / "new_upload.pdf", NOW - timedelta(minutes=1))
+    _backdate(tmp_path / "results" / "expired.json", NOW - 8 * 24 * h)
+    _backdate(tmp_path / "results" / "live.json", NOW - h)
+    _backdate(tmp_path / "results" / "old_result.json", NOW - 8 * 24 * h)
+
+    removed = purge_orphan_files(store, SETTINGS, NOW)
+
+    assert sorted(removed) == [
+        ("result", "expired"),
+        ("result", "old_result"),
+        ("upload", "expired"),
+        ("upload", "live"),
+        ("upload", "old_result"),
+        ("upload", "stale_upload"),
+    ]
+    assert (tmp_path / "uploads" / "new_upload.pdf").exists()
+    assert store.read_result("live") == {"x": 2}
+
+
+def test_janitor_keeps_upload_of_running_job():
+    from doc_intel.maintenance import purge_orphan_files
+
+    store = InMemoryStore()
+    add(store, "running", "processing", timedelta(hours=2), started_ago=timedelta(minutes=5))
+    store.file_times[("upload", "running")] = NOW - timedelta(hours=2)
+    assert purge_orphan_files(store, SETTINGS, NOW) == []
+    assert store.read_pdf("running") == b"%PDF"

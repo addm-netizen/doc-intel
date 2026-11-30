@@ -134,8 +134,10 @@ def sweeper() -> None:
 
 @app.function(**common, cpu=0.25, schedule=modal.Cron("17 3 * * *"), timeout=900)
 def janitor() -> None:
-    from doc_intel.maintenance import purge_expired
+    from doc_intel.maintenance import purge_expired, purge_orphan_files
     from doc_intel.models import utcnow
 
     _logging()
-    purge_expired(_store(), load_settings(), utcnow())
+    store, s, now = _store(), load_settings(), utcnow()
+    purge_expired(store, s, now)
+    purge_orphan_files(store, s, now)

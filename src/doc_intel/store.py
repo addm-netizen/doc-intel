@@ -6,13 +6,14 @@
 
 import json
 from collections.abc import Iterable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
 from .models import Job, JobStatus, utcnow
 
 _IDEM_PREFIX = "idem:"
+FileKind = str  # "upload" | "result"
 
 
 class Store(Protocol):
@@ -27,6 +28,8 @@ class Store(Protocol):
     def read_result(self, job_id: str) -> dict | None: ...
     def delete_job(self, job_id: str) -> None: ...
     def list_jobs(self) -> Iterable[Job]: ...
+    def list_files(self) -> list[tuple[FileKind, str, datetime]]: ...
+    def delete_file(self, kind: FileKind, job_id: str) -> None: ...
 
 
 class _RecordStore:
@@ -79,6 +82,7 @@ class InMemoryStore(_RecordStore):
         self.pdfs: dict[str, bytes] = {}
         self.results: dict[str, dict] = {}
         self.idem: dict[str, str] = {}
+        self.file_times: dict[tuple[FileKind, str], datetime] = {}
 
     def _load(self, job_id: str) -> Job | None:
         return self.jobs.get(job_id)
@@ -91,6 +95,7 @@ class InMemoryStore(_RecordStore):
 
     def create_job(self, job: Job, pdf: bytes) -> None:
         self.pdfs[job.job_id] = pdf
+        self.file_times[("upload", job.job_id)] = utcnow()
         self._save(job)
         if job.idempotency_key:
             self.idem[job.idempotency_key] = job.job_id
@@ -105,6 +110,7 @@ class InMemoryStore(_RecordStore):
 
     def write_result(self, job_id: str, result: dict) -> None:
         self.results[job_id] = json.loads(json.dumps(result))
+        self.file_times[("result", job_id)] = utcnow()
 
     def read_result(self, job_id: str) -> dict | None:
         return self.results.get(job_id)
@@ -118,6 +124,13 @@ class InMemoryStore(_RecordStore):
 
     def list_jobs(self) -> Iterable[Job]:
         return list(self.jobs.values())
+
+    def list_files(self) -> list[tuple[FileKind, str, datetime]]:
+        files = [("upload", jid) for jid in self.pdfs] + [("result", jid) for jid in self.results]
+        return [(k, jid, self.file_times.get((k, jid), utcnow())) for k, jid in files]
+
+    def delete_file(self, kind: FileKind, job_id: str) -> None:
+        (self.pdfs if kind == "upload" else self.results).pop(job_id, None)
 
 
 class ModalStore(_RecordStore):
@@ -193,3 +206,23 @@ class ModalStore(_RecordStore):
             for key, value in self.jobs.items()
             if not str(key).startswith(_IDEM_PREFIX)
         ]
+
+    def _path(self, kind: FileKind, job_id: str) -> Path:
+        return self._pdf_path(job_id) if kind == "upload" else self._result_path(job_id)
+
+    def list_files(self) -> list[tuple[FileKind, str, datetime]]:
+        """Scan the Volume itself, so files outlive neither a lost nor an expired record."""
+        self.volume.reload()
+        found = []
+        for kind, folder, suffix in (("upload", "uploads", ".pdf"), ("result", "results", ".json")):
+            directory = self.root / folder
+            if not directory.is_dir():
+                continue
+            for entry in directory.iterdir():
+                if entry.suffix == suffix:
+                    modified = datetime.fromtimestamp(entry.stat().st_mtime, UTC)
+                    found.append((kind, entry.stem, modified))
+        return found
+
+    def delete_file(self, kind: FileKind, job_id: str) -> None:
+        self._remove(self._path(kind, job_id))

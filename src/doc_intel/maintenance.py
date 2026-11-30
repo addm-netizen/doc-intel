@@ -65,3 +65,29 @@ def purge_expired(store: Store, settings: Settings, now: datetime) -> list[str]:
     if purged:
         log.info(json.dumps({"event": "jobs_purged", "count": len(purged)}))
     return purged
+
+
+def purge_orphan_files(store: Store, settings: Settings, now: datetime) -> list[tuple[str, str]]:
+    """Delete files the record-based purge cannot reach.
+
+    Modal Dict entries expire after 7 idle days, so a job's record can vanish before
+    ``purge_expired`` sees it; its files must still go. Results go when they have no
+    record or are older than the retention period. Uploads go when their job is gone
+    or finished and they are older than twice the stuck-job limit (an upload is
+    written a moment before its record, so young ones are left alone).
+    """
+    keep = timedelta(days=settings.retention_days)
+    upload_grace = timedelta(minutes=2 * settings.stuck_after_min)
+    removed: list[tuple[str, str]] = []
+    for kind, job_id, modified in store.list_files():
+        job = store.get_job(job_id)
+        if kind == "result":
+            stale = job is None or now - modified > keep
+        else:
+            stale = (job is None or job.is_terminal) and now - modified > upload_grace
+        if stale:
+            _try(lambda k=kind, j=job_id: store.delete_file(k, j), "file purge", job_id)
+            removed.append((kind, job_id))
+    if removed:
+        log.info(json.dumps({"event": "files_purged", "count": len(removed)}))
+    return removed
