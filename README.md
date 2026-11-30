@@ -1,0 +1,206 @@
+# doc-intel
+
+Asynchronous PDF → RAG-chunk service. Upload a PDF, get a `job_id` back at once,
+and receive a signed webhook when the document has been read and split into
+structure-aware chunks (JSON with Markdown content) ready to embed.
+
+- **OCR:** [OCRia-nano-1](https://huggingface.co/llamaindex/OCRia-nano-1) (8.1M
+  params, ONNX Runtime, CPU only) through [liteparse](https://github.com/run-llama/liteparse).
+  Pages with a real text layer skip OCR. Script (Latin, Arabic, CJK, …) is detected per line.
+- **Chunks** follow headings and sections; tables are their own chunks (header repeated
+  when split, joined when they continue across pages); each chunk carries page numbers,
+  PDF page labels, its heading path and page bounding boxes.
+- **Runs on [Modal](https://modal.com):** a small web container takes uploads; an 8-CPU
+  worker container per job does the parsing; a tiny container sends webhooks; scheduled
+  functions fail stuck jobs and delete expired data.
+
+Speed (measured): ~0.38 s per scanned page per core, ~0.11 s per born-digital page.
+A 100-page scan takes roughly 10–20 s on one 8-CPU worker.
+
+## Architecture
+
+```
+Your app ──POST /v1/jobs──▶ web (FastAPI)  ── saves PDF (Volume), job record (Dict)
+          ◀── 202 {job_id}                 └─ Worker.run.spawn(job_id)
+                                                 │ liteparse + OCRia-nano-1 → chunks
+                                                 │ result JSON → Volume, status → Dict
+                                                 └─ send_webhook.spawn(job_id)
+Your app ◀── POST webhook (signed) ─────────────────┘
+Your app ──GET /v1/jobs/{id}/result──▶ chunks JSON
+
+sweeper (every 5 min): fails jobs stuck > 20 min   janitor (daily): purges after 7 days
+```
+
+## Setup
+
+1. Install and log in: `pip install modal && modal setup`.
+2. Create the secrets (pick your own values):
+   ```bash
+   modal secret create doc-intel-secrets API_KEYS=key-one,key-two WEBHOOK_SECRET=$(openssl rand -hex 32)
+   ```
+3. Deploy: `pip install -e . && modal deploy -m doc_intel.app`.
+   Modal prints the web URL (`https://<workspace>--doc-intel-web.modal.run`).
+4. GitHub: add repository secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`
+   (`modal token new`), and optionally repository variables to override settings
+   (`WORKER_CPU`, `MIN_CONTAINERS`, `MAX_PAGES`, `PUBLIC_BASE_URL`, …). Every push to
+   `main` runs lint + unit + real-model integration tests, then deploys.
+
+`PUBLIC_BASE_URL` (used for `result_url` in webhooks) defaults to the web function's
+Modal URL; set it only if you put the API behind your own domain.
+
+## API
+
+All `/v1/*` routes need `Authorization: Bearer <api_key>`.
+
+### Create a job
+
+```bash
+curl -X POST "$BASE/v1/jobs" \
+  -H "Authorization: Bearer $KEY" \
+  -H "Idempotency-Key: upload-123" \
+  -F file=@contract.pdf \
+  -F webhook_url=https://your-app.example.com/hooks/doc-intel \
+  -F 'metadata={"customer_id":"c1","document_id":"d9"}'
+```
+
+`202 {"job_id": "job_01J…", "status": "queued", "created_at": "…"}`
+
+| Field | Rules |
+|---|---|
+| `file` | required, a PDF (`%PDF-`), ≤ `MAX_FILE_MB` (50) → else `415` / `413` |
+| `webhook_url` | required, `https`, host in `WEBHOOK_HOST_ALLOWLIST` if set → else `422` |
+| `metadata` | optional JSON object ≤ 4 KB, echoed back in webhook and result |
+| `Idempotency-Key` | optional header; same key within 24 h returns the original job |
+
+### Job status
+
+```bash
+curl "$BASE/v1/jobs/$JOB_ID" -H "Authorization: Bearer $KEY"
+```
+
+Returns the job record: `status` (`queued` → `processing` → `succeeded` | `failed`),
+timestamps, `total_pages`, `duration_ms`, `error` (`{code, message}`) and
+`webhook` (`{status, attempts, last_error}`). Use it as a polling fallback.
+
+Error codes: `encrypted`, `too_many_pages`, `corrupt_pdf`, `timeout`, `ocr_failed`
+(no readable text on any page), `internal_error`, `internal_timeout` (stuck job).
+
+### Result
+
+```bash
+curl "$BASE/v1/jobs/$JOB_ID/result" -H "Authorization: Bearer $KEY"
+```
+
+`409` until the job has succeeded. Example:
+
+```json
+{
+  "job_id": "job_01J…",
+  "metadata": {"customer_id": "c1"},
+  "document": {"filename": "contract.pdf", "total_pages": 3,
+               "parser": {"liteparse": "2.21.4", "ocr_backend": "ocria-nano", "dpi": 250}},
+  "chunks": [
+    {
+      "id": "job_01J…:0001",
+      "index": 1,
+      "type": "table",
+      "content": "| Item | Qty | Price |\n| --- | --- | --- |\n| Steel beams | 40 | 1200 |",
+      "heading_path": ["Contract", "Payment terms"],
+      "page_start": 1, "page_end": 1, "page_labels": ["1"],
+      "token_estimate": 38,
+      "bboxes": [{"page": 1, "x": 235.77, "y": 231.73, "w": 123.89, "h": 63.46}]
+    }
+  ],
+  "markdown": "# Contract\n\n…",
+  "warnings": [],
+  "stats": {"chunks": 4, "duration_ms": 812}
+}
+```
+
+For embedding, a good input is `" > ".join(heading_path) + "\n\n" + content`.
+
+### Delete
+
+```bash
+curl -X DELETE "$BASE/v1/jobs/$JOB_ID" -H "Authorization: Bearer $KEY"   # 204
+```
+
+Source PDFs are deleted as soon as a job finishes; results and records after
+`RETENTION_DAYS` (7).
+
+## Webhooks
+
+```json
+{"event": "job.succeeded", "job_id": "job_01J…", "status": "succeeded",
+ "metadata": {"customer_id": "c1"}, "result_url": "https://…/v1/jobs/job_01J…/result",
+ "error": null, "sent_at": "2026-11-30T10:00:03+00:00"}
+```
+
+`event` is `job.succeeded` or `job.failed`. Any 2xx counts as delivered; otherwise it
+retries after 10 s, 1 min, 5 min, 15 min and 30 min (6 attempts), then gives up.
+Redirects are not followed.
+
+Verify the `X-DocIntel-Signature: t=<unix>,v1=<hex>` header (HMAC-SHA256 of
+`"<t>.<raw body>"` with `WEBHOOK_SECRET`) and reject old timestamps:
+
+```python
+import hashlib, hmac, time
+
+
+def verify(secret: str, body: bytes, header: str, tolerance_s: int = 300) -> bool:
+    parts = dict(p.split("=", 1) for p in header.split(","))
+    ts = int(parts["t"])
+    if abs(time.time() - ts) > tolerance_s:
+        return False
+    expected = hmac.new(secret.encode(), f"{ts}.".encode() + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, parts["v1"])
+```
+
+(`doc_intel.webhooks.verify` is the same function if you can import this package.)
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `API_KEYS` | — (secret) | comma-separated API keys; empty rejects every request |
+| `WEBHOOK_SECRET` | — (secret) | HMAC key for webhook signatures |
+| `MAX_FILE_MB` | 50 | upload size limit |
+| `MAX_PAGES` | 500 | page limit (`too_many_pages` above it) |
+| `PARSE_TIMEOUT_S` | 300 | hard per-document parse limit |
+| `STUCK_AFTER_MIN` | 20 | sweeper fails jobs queued/processing longer than this |
+| `RETENTION_DAYS` | 7 | results and records are purged after this |
+| `MIN_CHUNK_TOKENS` / `MAX_CHUNK_TOKENS` | 50 / 800 | chunk size bounds |
+| `TOKENIZER` | `estimate` | or a Hugging Face tokenizer name (needs `transformers`) |
+| `WORKER_CPU` / `WORKER_MEMORY_MB` | 8 / 8192 | worker container size |
+| `MIN_CONTAINERS` / `MAX_CONTAINERS` | 0 / 10 | set `MIN_CONTAINERS=1` to remove cold starts |
+| `WEBHOOK_HOST_ALLOWLIST` | empty (any) | comma-separated allowed webhook hosts |
+| `PUBLIC_BASE_URL` | Modal web URL | base for `result_url` |
+
+Secrets live in the Modal secret `doc-intel-secrets`; the other variables are read
+from the environment of whoever runs `modal deploy` (or GitHub repository variables).
+
+## Development
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev]"
+python -c "from liteparse import models; models.pull('ocria-nano')"   # once, ~60 MB
+pytest                      # unit tests
+pytest -m integration       # real-model tests on tests/fixtures
+python scripts/make_fixtures.py                        # regenerate fixtures
+python scripts/eval_dump.py my.pdf --out eval_out      # inspect Markdown + layout blocks
+modal run scripts/benchmark.py --pdf tests/fixtures/scanned.pdf --pages 100 --cpu 4,8
+```
+
+Use `eval_dump.py` on your own documents (French/Arabic scans especially) before
+relying on the output; never commit customer documents.
+
+Verified liteparse behaviour (error messages, table block quirks, timings) is in
+[`docs/notes/liteparse-findings.md`](docs/notes/liteparse-findings.md).
+
+## Licence
+
+Code: see repository. The OCRia-nano-1 weights have their own licence (same terms as
+OCRia-1: free for organisations under $2M revenue and funding; products competing with
+LlamaParse/LlamaCloud need a commercial licence). This deployment is a personal,
+non-commercial project.

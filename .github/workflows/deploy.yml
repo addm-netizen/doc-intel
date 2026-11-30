@@ -1,0 +1,43 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      # Non-secret settings: set them as GitHub "variables" to override defaults.
+      PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+      WORKER_CPU: ${{ vars.WORKER_CPU }}
+      MIN_CONTAINERS: ${{ vars.MIN_CONTAINERS }}
+      MAX_CONTAINERS: ${{ vars.MAX_CONTAINERS }}
+      MAX_PAGES: ${{ vars.MAX_PAGES }}
+      WEBHOOK_HOST_ALLOWLIST: ${{ vars.WEBHOOK_HOST_ALLOWLIST }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Lint and unit tests
+        run: |
+          ruff check .
+          pytest -q
+      - name: Integration tests (real model)
+        run: |
+          python -c "from liteparse import models; models.pull('ocria-nano', quiet=True)"
+          pytest -q -m integration
+      - name: Deploy to Modal
+        run: modal deploy -m doc_intel.app
