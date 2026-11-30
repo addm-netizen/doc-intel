@@ -5,6 +5,7 @@
 """
 
 import json
+import threading
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -140,6 +141,9 @@ class ModalStore(_RecordStore):
         self.jobs = jobs
         self.volume = volume
         self.root = Path(root)
+        # Volume.reload() fails while files are open, and the web container serves
+        # many requests at once, so every file operation runs under one lock.
+        self._fs_lock = threading.RLock()
 
     def _pdf_path(self, job_id: str) -> Path:
         return self.root / "uploads" / f"{job_id}.pdf"
@@ -158,18 +162,22 @@ class ModalStore(_RecordStore):
         return self.jobs.get(_IDEM_PREFIX + key)
 
     def _write(self, path: Path, data: bytes) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-        self.volume.commit()
+        with self._fs_lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            self.volume.commit()
 
     def _read(self, path: Path) -> bytes:
-        self.volume.reload()
-        return path.read_bytes()
+        with self._fs_lock:
+            self.volume.reload()
+            return path.read_bytes()
 
     def _remove(self, path: Path) -> None:
-        if path.exists():
-            path.unlink()
-            self.volume.commit()
+        with self._fs_lock:
+            self.volume.reload()  # see files other containers committed since our last reload
+            if path.exists():
+                path.unlink()
+                self.volume.commit()
 
     def create_job(self, job: Job, pdf: bytes) -> None:
         self._write(self._pdf_path(job.job_id), pdf)
@@ -212,6 +220,10 @@ class ModalStore(_RecordStore):
 
     def list_files(self) -> list[tuple[FileKind, str, datetime]]:
         """Scan the Volume itself, so files outlive neither a lost nor an expired record."""
+        with self._fs_lock:
+            return self._scan()
+
+    def _scan(self) -> list[tuple[FileKind, str, datetime]]:
         self.volume.reload()
         found = []
         for kind, folder, suffix in (("upload", "uploads", ".pdf"), ("result", "results", ".json")):

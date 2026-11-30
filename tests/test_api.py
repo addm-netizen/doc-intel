@@ -173,3 +173,22 @@ def test_delete_job_204_then_404(env):
     assert store.get_job(job_id) is None
     assert client.get(f"/v1/jobs/{job_id}", headers=AUTH).status_code == 404
     assert client.delete(f"/v1/jobs/{job_id}", headers=AUTH).status_code == 404
+
+
+def test_upload_handler_does_not_block_event_loop(env):
+    import inspect
+
+    client, _, _ = env
+
+    def walk(routes, prefix=""):
+        for r in routes:
+            inner = getattr(r, "original_router", None) or getattr(r, "router", None) or r
+            sub = getattr(inner, "routes", None)
+            if sub and inner is not r or getattr(r, "routes", None):
+                yield from walk(sub, prefix + (getattr(inner, "prefix", "") or ""))
+            elif getattr(r, "endpoint", None) is not None:
+                yield prefix + r.path, set(getattr(r, "methods", ())), r.endpoint
+
+    endpoints = [e for path, methods, e in walk(client.app.routes) if path.endswith("/jobs")]
+    assert endpoints, "POST /v1/jobs route not found"
+    assert not any(inspect.iscoroutinefunction(e) for e in endpoints)

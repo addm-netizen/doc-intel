@@ -45,9 +45,9 @@ def _parse_metadata(raw: str | None) -> dict:
     return value
 
 
-async def _read_limited(upload: UploadFile, limit: int) -> bytes:
+def _read_limited(upload: UploadFile, limit: int) -> bytes:
     data = bytearray()
-    while chunk := await upload.read(_READ_CHUNK):
+    while chunk := upload.file.read(_READ_CHUNK):
         data.extend(chunk)
         if len(data) > limit:
             raise HTTPException(413, f"file is larger than {limit // (1024 * 1024)} MB")
@@ -86,8 +86,10 @@ def create_app(
 
     v1 = APIRouter(prefix="/v1", dependencies=[Depends(require_key)])
 
+    # Plain `def`: FastAPI runs it in a thread pool, so the blocking Volume, Dict and
+    # spawn calls never stall the event loop shared by concurrent requests.
     @v1.post("/jobs", status_code=202)
-    async def create_job(
+    def create_job(
         file: UploadFile | None = File(default=None),
         webhook_url: str | None = Form(default=None),
         metadata: str | None = Form(default=None),
@@ -103,7 +105,7 @@ def create_app(
             existing = store.find_by_idempotency_key(idempotency_key, IDEMPOTENCY_WINDOW)
             if existing is not None:
                 return _accepted(existing)
-        data = await _read_limited(file, max_bytes)
+        data = _read_limited(file, max_bytes)
         if not data.startswith(b"%PDF-"):
             raise HTTPException(415, "file is not a PDF")
         job = Job(

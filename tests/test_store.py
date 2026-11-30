@@ -133,3 +133,71 @@ def test_modal_store_commits_and_reloads(tmp_path):
     s.read_result(job.job_id)
     assert vol.commits >= 2
     assert vol.reloads >= 1
+
+
+class OverlapDetectingVolume:
+    """Records whether two Volume operations ever ran at the same time."""
+
+    def __init__(self):
+        import threading
+
+        self._guard = threading.Lock()
+        self.active = 0
+        self.max_active = 0
+
+    def _op(self):
+        import time
+
+        with self._guard:
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        time.sleep(0.002)
+        with self._guard:
+            self.active -= 1
+
+    commit = _op
+    reload = _op
+
+
+def test_modal_store_serializes_volume_access(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    vol = OverlapDetectingVolume()
+    s = ModalStore(jobs={}, volume=vol, root=str(tmp_path))
+    job = make_job()
+    s.create_job(job, b"%PDF")
+
+    def work(i):
+        s.write_result(job.job_id, {"i": i})
+        s.read_result(job.job_id)
+        s.read_pdf(job.job_id)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(work, range(40)))
+    assert vol.max_active == 1
+
+
+def test_modal_store_delete_sees_files_committed_elsewhere(tmp_path):
+    """A result committed by the worker container is only visible here after reload()."""
+    s_ref = {}
+
+    class LaggingVolume:
+        pending = True
+
+        def commit(self):
+            pass
+
+        def reload(self):
+            if self.pending:  # the other container's commit becomes visible
+                self.pending = False
+                path = tmp_path / "results" / f"{s_ref['id']}.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("{}")
+
+    s = ModalStore(jobs={}, volume=LaggingVolume(), root=str(tmp_path))
+    job = make_job()
+    s_ref["id"] = job.job_id
+    s._save(job)
+    s.delete_job(job.job_id)
+    s.volume.reload()  # whatever was committed elsewhere is visible now
+    assert not (tmp_path / "results" / f"{job.job_id}.json").exists()
