@@ -31,7 +31,8 @@ The owner chose tatifar because it runs a newer n8n with first-class Agents.
 - doc-intel accepts the **whole ZIP as one job**, parses all files in
   parallel, and returns per-file chunks, per-page text and Markdown.
 - Supported inside the ZIP: PDF (digital + scanned), Excel (`.xlsx`, `.xls`),
-  Word (`.docx`), images (`.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`).
+  Word (`.docx`, `.doc`, `.odt`), images (`.png`, `.jpg`, `.jpeg`, `.tif`,
+  `.tiff`). The owner's dossier `AOO_32` holds its AE/DSH forms as `.doc`.
 - Three agents — **AO · Analyste**, **AO · Lots**, **AO · BPU** — rebuilt
   from scratch, each given only the text it needs, in one message, no tool
   loops.
@@ -50,7 +51,7 @@ The owner chose tatifar because it runs a newer n8n with first-class Agents.
 - Deterministic (no-LLM) BPU parsing from Excel — possible later.
 - Removing the v1 workflow and agents: v2 is built alongside; v1 is archived
   only when the owner asks.
-- Old binary Office formats other than `.xls` (`.doc`, `.ppt`) — reported as
+- Presentation and other formats (`.ppt`, `.txt`, `.rtf`, …) — reported as
   unsupported files in warnings.
 
 ## 4. Anti-goals
@@ -88,6 +89,11 @@ The owner chose tatifar because it runs a newer n8n with first-class Agents.
   `Zb2dy5vYShcNqTGs`; `AO Results` (runId, files, status, result_json, error)
   id `DrTHcu0A4QJ4wl2Y`.
 - Measured in v1: one dossier ≈ 463k chars ≈ 148k tokens (run 512).
+- Measured on the owner's two test dossiers with doc-intel (local, 4 CPUs):
+  `AOO_32` — 10 files (7 PDF incl. a scanned Arabic avis, 4 `.doc`), 58 PDF
+  pages, ≈49k tokens; `q9t_995330` — 9 files (7 PDF, 2 JPEG plans), 239
+  pages, ≈183k tokens (CPS 189 pages), BPDE 24 pages / 18 lots rendered as
+  clean tables. Arabic OCR exact. Total parse ≈30 s.
 
 **Why v1 costs what it does:** the Analyste re-sends its growing context on
 every tool turn while reading ranges; Lots reads the same pages again;
@@ -144,8 +150,8 @@ is detected from magic bytes (and extension as a hint); `415` otherwise.
   sheet name`); rows → a Markdown pipe table (first non-empty row = header,
   empty rows/cols trimmed, merged cells take the top-left value); chunked by
   the existing table rules (`type: "table"`, header repeated). No OCR.
-- Word (`.docx`): converted to PDF with LibreOffice headless in the image,
-  then parsed as PDF (keeps page numbers for citations).
+- Word (`.docx`, `.doc`, `.odt`): converted to PDF with LibreOffice headless
+  in the image, then parsed as PDF (keeps page numbers for citations).
 - Each file runs in its own **parallel** worker call: the job's worker fans
   out with `Worker.parse_file.map(...)` (same 8-CPU class, model already
   warm); one failing file does not fail the dossier.
@@ -200,10 +206,10 @@ uploads; `MAX_FILE_MB` applies to the ZIP itself.
 Built alongside v1 in the same project (`g9eAgGpkvg3IlMqR`).
 
 1. **Form** `Dépôt du dossier`: same fields as v1, new path `ao-analyse`.
+   (Credential for the doc-intel calls: `doc-intel API`.)
    Accept one ZIP (or a single PDF/Excel file).
 2. **HTTP `doc-intel · job`**: `POST https://marouanecarmed--doc-intel-web.us-east.modal.run/v1/jobs`,
-   bearer credential (n8n credential `doc-intel API`, created by the owner or
-   by the builder with the owner's key), multipart `file` = the upload,
+   bearer credential `doc-intel API`, multipart `file` = the upload,
    `webhook_url = {{ $execution.resumeUrl }}`, `metadata = {"run": "<n8n execution id>"}`.
 3. **Wait** `Attente doc-intel`: resume on webhook call (POST), limit 20 min;
    on timeout → error page.
@@ -223,8 +229,15 @@ Built alongside v1 in the same project (`g9eAgGpkvg3IlMqR`).
      sheets that look like price tables → BPDE.
    - Builds three texts, each page prefixed `=== <file> p.<N> ===` (the
      citation format the agents already use):
-     - **Analyste**: all pieces except BPDE detail; for BPDE only the first
-       page and the page holding totals.
+     - **Analyste**: all pieces except BPDE detail and CPS **technical
+       specification** pages; for BPDE only the first page and the page
+       holding totals; for each technical section only its first page (so
+       the Analyste sees what exists). Technical pages are detected by
+       headings such as "spécifications techniques", "caractéristiques
+       techniques", "prescriptions techniques", "descriptif technique",
+       "CCTP". *(Measured: dossier `q9t_995330` is ≈183k tokens, mostly a
+       189-page CPS of technical specs for 18 lots; without this split it
+       would not fit.)*
      - **Lots**: CPS + AVIS (lot list, estimates, cautions) + BPDE pages.
      - **BPU**: BPDE pages only (Excel sheets as Markdown tables).
    - Token guard: estimated tokens (chars/3.1, the v1 measurement) above
@@ -292,9 +305,12 @@ Names: `AO · Analyste v2`, `AO · Lots v2`, `AO · BPU v2` while v1 exists.
 
 ### 7.5 Cost and measurement
 
-- Pick one real dossier the owner has already run in v1 (e.g. run 512).
-- Record v1 cost per run from the agents' session cost (n8n agent sessions)
-  and v2 cost for the same dossier; report both, plus wall time.
+- Dossiers: the owner's `AOO_32.zip` and `q9t_995330.zip`, kept in the
+  git-ignored `local/dossiers/` folder (never committed).
+- Run **both v1 and v2** on both dossiers; record LLM cost per run from the
+  agent sessions (v1: Analyste + Lots sub-agent sessions) and wall time;
+  compare v2's result JSON with v1's field by field. *(Designer's call; the
+  v1 runs cost at most its $1 cap each.)*
 - Expected v2 input tokens ≈ dossier tokens × ~1.5 (Analyste gets most pages,
   Lots CPS+BPDE in batches with shared lot tables, BPU BPDE), no tool turns,
   no memory calls.
@@ -331,7 +347,11 @@ Names: `AO · Analyste v2`, `AO · Lots v2`, `AO · BPU v2` while v1 exists.
 - Analyste + Lots + BPU agents rebuilt fully for low cost.
 - The existing prompts and JSON output schema define what is extracted.
 - Approach 1.
-- (Builder-check answers are added here once the owner gives them.)
+- The builder may **merge and deploy doc-intel** changes once CI is green
+  (merge auto-deploys and smoke-tests).
+- Test dossiers: `AOO_32.zip`, `q9t_995330.zip` (provided 2026-11-30).
+- The tatifar credential **`doc-intel API`** (Bearer Auth) exists, created by
+  the owner; the builder references it and never handles the key.
 
 ## 9. Calls made by the designer (owner can override)
 
