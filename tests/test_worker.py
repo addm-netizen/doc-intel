@@ -187,3 +187,26 @@ def test_classify_error_unknown_parse_error_is_corrupt():
         "corrupt_pdf"
     )
     assert classify_error(ValueError("x")).code == "internal_error"
+
+
+class FlakyCleanupStore(InMemoryStore):
+    def delete_pdf(self, job_id):
+        raise RuntimeError("volume commit failed")
+
+
+def test_cleanup_failure_still_notifies():
+    s = FlakyCleanupStore()
+    s.create_job(
+        Job(
+            job_id="job_1",
+            status="queued",
+            filename="a.pdf",
+            size_bytes=4,
+            webhook_url="https://h.example.com",
+            created_at=T0,
+        ),
+        b"%PDF",
+    )
+    notified = run(s, FakeParser(good_result()))
+    assert s.get_job("job_1").status == "succeeded"
+    assert notified == ["job_1"]

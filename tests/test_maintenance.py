@@ -58,6 +58,8 @@ def test_sweep_ignores_terminal(store):
     store.transition("done", "succeeded", finished_at=NOW)
     add(store, "bad", "queued", timedelta(hours=2))
     store.transition("bad", "failed", error=JobError(code="encrypted", message="x"))
+    for jid in ("done", "bad"):
+        store.update_job(jid, webhook={"status": "delivered", "attempts": 1})
     notified = []
     assert sweep_stuck(store, SETTINGS, notified.append, NOW) == []
     assert notified == []
@@ -76,3 +78,34 @@ def test_purge_after_retention(store):
     assert store.read_result("old") is None
     assert store.get_job("recent") is not None
     assert store.get_job("stuck_queued") is not None
+
+
+def test_sweeper_redrives_undelivered_webhooks(store):
+    m = timedelta(minutes=1)
+    add(store, "lost", "queued", 30 * m)
+    store.transition("lost", "succeeded", finished_at=NOW - 6 * m)
+    add(store, "fresh", "queued", 30 * m)
+    store.transition("fresh", "succeeded", finished_at=NOW - 2 * m)
+    add(store, "sent", "queued", 30 * m)
+    store.transition("sent", "failed", finished_at=NOW - 60 * m)
+    store.update_job("sent", webhook={"status": "delivered", "attempts": 1})
+    notified = []
+    assert sweep_stuck(store, SETTINGS, notified.append, NOW) == []
+    assert notified == ["lost"]
+
+
+class FlakyStore(InMemoryStore):
+    def delete_pdf(self, job_id):
+        if job_id == "a":
+            raise RuntimeError("commit failed")
+        super().delete_pdf(job_id)
+
+
+def test_sweeper_continues_after_cleanup_error():
+    store = FlakyStore()
+    add(store, "a", "queued", timedelta(hours=1))
+    add(store, "b", "queued", timedelta(hours=1))
+    notified = []
+    swept = sweep_stuck(store, SETTINGS, notified.append, NOW)
+    assert sorted(swept) == ["a", "b"]
+    assert sorted(notified) == ["a", "b"]
