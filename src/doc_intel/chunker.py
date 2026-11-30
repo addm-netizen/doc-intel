@@ -10,7 +10,8 @@ Rules (spec §7.5, plus the rulings recorded in the plan ledger):
   header-less table that directly continues a table on the previous page is
   joined to it.
 - A text chunk below ``min_tokens`` (or holding only headings) merges forward into
-  the next text chunk when that chunk is in the same section or a subsection of it.
+  the next text chunk when that chunk is in the same section or a subsection of it;
+  the merged chunk takes the next chunk's (more specific) heading path.
   Heading-only chunks that cannot merge are dropped.
 - Figures and rules carry no text and are skipped.
 """
@@ -338,7 +339,7 @@ def _merge_small(
                 drafts[i + 1] = _Draft(
                     type="text",
                     content=merged,
-                    heading_path=d.heading_path,
+                    heading_path=nxt.heading_path,  # the more specific section
                     pages=d.pages + nxt.pages,
                     boxes=d.boxes + nxt.boxes,
                     heading_only=d.heading_only and nxt.heading_only,

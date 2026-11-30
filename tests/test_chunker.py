@@ -136,7 +136,7 @@ def test_small_intro_merges_into_subsection():
         min_tokens=50,
     )
     assert len(out) == 1
-    assert out[0].heading_path == ["Contract"]
+    assert out[0].heading_path == ["Contract", "Payment"]
     assert out[0].content.index("# Contract") < out[0].content.index("## Payment")
 
 
@@ -144,6 +144,21 @@ def test_bare_heading_merges_into_subsection():
     out = chunks_of([page(1, [h(1, "Contract"), h(2, "Payment"), p(words(60))])], min_tokens=50)
     assert len(out) == 1
     assert out[0].content.startswith("# Contract\n\n## Payment\n\n")
+    assert out[0].heading_path == ["Contract", "Payment"]
+
+
+def test_spec_example_keeps_full_heading_path():
+    blocks = [h(1, "Contract"), h(2, "Section 4"), h(3, "Payment terms"), p(words(60))]
+    out = chunks_of([page(1, blocks)], min_tokens=50)
+    assert len(out) == 1
+    assert out[0].heading_path == ["Contract", "Section 4", "Payment terms"]
+
+
+def test_split_section_has_consistent_path():
+    blocks = [h(1, "Contract"), h(2, "Section 4"), p(words(400)), p(words(400))]
+    out = chunks_of([page(1, blocks)], min_tokens=50, max_tokens=500)
+    assert len(out) == 2
+    assert out[0].heading_path == out[1].heading_path == ["Contract", "Section 4"]
 
 
 def test_small_chunk_not_merged_across_headings():
