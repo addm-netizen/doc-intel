@@ -1,0 +1,66 @@
+{
+  "type": "object",
+  "properties": {
+    "lignes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "lot": {
+            "type": "string"
+          },
+          "groupe": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "string"
+          },
+          "designation": {
+            "type": "string"
+          },
+          "unite": {
+            "type": "string"
+          },
+          "quantite": {
+            "type": "string"
+          },
+          "prix_unitaire": {
+            "type": "string"
+          },
+          "prix_total": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "designation",
+          "source"
+        ]
+      }
+    },
+    "bordereau_etat": {
+      "type": "string",
+      "enum": [
+        "vierge",
+        "estimation",
+        "rempli"
+      ]
+    },
+    "non_extraits": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "lignes",
+    "bordereau_etat",
+    "non_extraits"
+  ]
+}

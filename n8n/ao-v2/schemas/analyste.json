@@ -1,0 +1,729 @@
+{
+  "type": "object",
+  "required": [
+    "ao_identity",
+    "summary_paragraph",
+    "risks",
+    "chronologie",
+    "todo_list",
+    "required_documents",
+    "document_classification",
+    "warnings"
+  ],
+  "properties": {
+    "ao_identity": {
+      "type": "object",
+      "properties": {
+        "objet": {
+          "type": "string"
+        },
+        "organisme": {
+          "type": "string"
+        },
+        "ao_reference": {
+          "type": "string"
+        },
+        "ao_nature": {
+          "type": "string"
+        },
+        "secteur": {
+          "type": "string"
+        },
+        "ao_type_procedure": {
+          "type": "string"
+        },
+        "mode_attribution": {
+          "type": "string"
+        },
+        "mode_jugement": {
+          "type": "string"
+        },
+        "date_soumission": {
+          "type": "string",
+          "description": "AAAA-MM-JJTHH:MM, séance d'ouverture des plis"
+        },
+        "lieu_livraison": {
+          "type": "string"
+        },
+        "delai_livraison": {
+          "type": "string"
+        },
+        "garantie": {
+          "type": "string"
+        },
+        "estimation": {
+          "type": "object",
+          "properties": {
+            "raw": {
+              "type": "string"
+            },
+            "amount": {
+              "type": "string"
+            },
+            "currency": {
+              "type": "string"
+            }
+          }
+        },
+        "caution_provisoire": {
+          "type": "object",
+          "properties": {
+            "raw": {
+              "type": "string"
+            },
+            "amount": {
+              "type": "string"
+            },
+            "currency": {
+              "type": "string"
+            },
+            "validity_days": {
+              "type": "string"
+            },
+            "electronic_allowed": {
+              "type": "string"
+            }
+          }
+        },
+        "validite_offres": {
+          "type": "string"
+        },
+        "validite_offres_jours": {
+          "type": "string"
+        },
+        "maintenance_required": {
+          "type": "string"
+        },
+        "formation_site_required": {
+          "type": "string"
+        },
+        "formation_locaux_societe_required": {
+          "type": "string"
+        }
+      }
+    },
+    "summary_paragraph": {
+      "type": "string"
+    },
+    "allotissement": {
+      "type": "string"
+    },
+    "risks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "libelle"
+        ],
+        "properties": {
+          "libelle": {
+            "type": "string"
+          },
+          "categorie": {
+            "type": "string"
+          },
+          "probabilite": {
+            "type": "string"
+          },
+          "impact": {
+            "type": "string"
+          },
+          "gravite": {
+            "type": "string",
+            "description": "faible, modere, eleve ou critique"
+          },
+          "top5": {
+            "type": "boolean"
+          },
+          "justification": {
+            "type": "string"
+          },
+          "mitigation": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "source_filename": {
+                "type": "string"
+              },
+              "page_number": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "chronologie": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "evenement"
+        ],
+        "properties": {
+          "evenement": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "heure": {
+            "type": "string"
+          },
+          "delai_jours": {
+            "type": "string"
+          },
+          "sens": {
+            "type": "string"
+          },
+          "par_rapport_a": {
+            "type": "string"
+          },
+          "calculee": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "source_filename": {
+                "type": "string"
+              },
+              "page_number": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "todo_list": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "tache"
+        ],
+        "properties": {
+          "tache": {
+            "type": "string"
+          },
+          "composant": {
+            "type": "string"
+          },
+          "echeance": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "required_documents": {
+      "type": "object",
+      "properties": {
+        "dossier_administratif": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item": {
+                "type": "string"
+              },
+              "etape": {
+                "type": "string"
+              },
+              "condition": {
+                "type": "string"
+              },
+              "requis": {
+                "type": "string"
+              },
+              "notes": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "object",
+                "properties": {
+                  "source_filename": {
+                    "type": "string"
+                  },
+                  "page_number": {
+                    "type": "string"
+                  },
+                  "excerpt": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "dossier_technique": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item": {
+                "type": "string"
+              },
+              "etape": {
+                "type": "string"
+              },
+              "condition": {
+                "type": "string"
+              },
+              "requis": {
+                "type": "string"
+              },
+              "notes": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "object",
+                "properties": {
+                  "source_filename": {
+                    "type": "string"
+                  },
+                  "page_number": {
+                    "type": "string"
+                  },
+                  "excerpt": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "dossier_additif": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item": {
+                "type": "string"
+              },
+              "etape": {
+                "type": "string"
+              },
+              "condition": {
+                "type": "string"
+              },
+              "requis": {
+                "type": "string"
+              },
+              "notes": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "object",
+                "properties": {
+                  "source_filename": {
+                    "type": "string"
+                  },
+                  "page_number": {
+                    "type": "string"
+                  },
+                  "excerpt": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "offre_financiere": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item": {
+                "type": "string"
+              },
+              "etape": {
+                "type": "string"
+              },
+              "condition": {
+                "type": "string"
+              },
+              "requis": {
+                "type": "string"
+              },
+              "notes": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "object",
+                "properties": {
+                  "source_filename": {
+                    "type": "string"
+                  },
+                  "page_number": {
+                    "type": "string"
+                  },
+                  "excerpt": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "moyen_envoi": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "personnel_cle": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "profil": {
+            "type": "string"
+          },
+          "exigence": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "base": {
+            "type": "string"
+          },
+          "qualification": {
+            "type": "string"
+          },
+          "experience_min_annees": {
+            "type": "string"
+          },
+          "obligatoire": {
+            "type": "string"
+          },
+          "lots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "equivalence_acceptee": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "source_filename": {
+                "type": "string"
+              },
+              "page_number": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "guarantees": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "libelle": {
+            "type": "string"
+          },
+          "montant_dhs": {
+            "type": "string"
+          },
+          "taux_pct": {
+            "type": "string"
+          },
+          "moment_constitution": {
+            "type": "string"
+          },
+          "moment_liberation": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "source_filename": {
+                "type": "string"
+              },
+              "page_number": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "penalties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "libelle": {
+            "type": "string"
+          },
+          "lot": {
+            "type": "string"
+          },
+          "taux": {
+            "type": "string"
+          },
+          "plafond": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "source_filename": {
+                "type": "string"
+              },
+              "page_number": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "evaluation_criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "critere": {
+            "type": "string"
+          },
+          "note_max": {
+            "type": "string"
+          },
+          "lot": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "source_filename": {
+                "type": "string"
+              },
+              "page_number": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "evaluation": {
+      "type": "object",
+      "properties": {
+        "poids_technique": {
+          "type": "string"
+        },
+        "poids_financier": {
+          "type": "string"
+        },
+        "seuil_technique": {
+          "type": "string"
+        },
+        "formule_note_financiere": {
+          "type": "string"
+        },
+        "formule_note_finale": {
+          "type": "string"
+        },
+        "offres_anormales": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "object",
+          "properties": {
+            "source_filename": {
+              "type": "string"
+            },
+            "page_number": {
+              "type": "string"
+            },
+            "excerpt": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "payment_terms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "libelle": {
+            "type": "string"
+          },
+          "valeur": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "source_filename": {
+                "type": "string"
+              },
+              "page_number": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "procedural_rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "libelle": {
+            "type": "string"
+          },
+          "valeur": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "source_filename": {
+                "type": "string"
+              },
+              "page_number": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "service_levels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "libelle": {
+            "type": "string"
+          },
+          "valeur": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "source_filename": {
+                "type": "string"
+              },
+              "page_number": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "document_classification": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string"
+          },
+          "pages": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "local_label": {
+            "type": "string"
+          },
+          "summary_text": {
+            "type": "string"
+          },
+          "key_findings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "vigilance": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "informations_manquantes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "lots_resume": {
+      "type": "string",
+      "description": "1 à 3 phrases : nombre de lots, montants et cautions cumulés. Le détail des lots est enregistré avec enregistrer_lots."
+    },
+    "bpu_resume": {
+      "type": "string",
+      "description": "Une phrase : état du bordereau. Les lignes sont enregistrées avec enregistrer_bpu."
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}
