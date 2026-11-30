@@ -28,6 +28,14 @@ User preferences: none saved (checked 2026-11-30).
   (same regex range).
 - Instance URL: https://tatifar847.app.n8n.cloud
 
+## Model switch (2026-11-30, owner's request)
+- All three agents moved from DeepSeek to Google `gemini-3.5-flash-lite` (credential
+  `Google Gemini(PaLM) Api account` `5bEeYbNaoZQR47jH`). Gemini rejects the Lots/BPU output
+  schemas ("too many states for serving", run 688), so all three agents answer in JSON text.
+- Synthetic run 689 (Gemini): 73.8k in / 11.5k out ≈ $0.051, 48 s; DeepSeek run 687:
+  53.1k in / 14.4k out ≈ $0.017, 78 s. Gemini Analyste called workspace tools (ls, find,
+  write file) before answering — 58k of its input tokens.
+
 ## Model facts (discover_agent_assets, 2026-11-30)
 - `deepseek-flash` = DeepSeek V4.1 Flash: context 1,048,576 tokens, output 393,216;
   cost per 1M tokens: input $0.15, output $0.60, cache read $0.003.

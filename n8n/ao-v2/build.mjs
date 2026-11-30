@@ -57,8 +57,9 @@ const listCode = (field) => `return $('Router').first().json.${field}.map((r) =>
 const schema = (name) => JSON.stringify(JSON.parse(read(`./schemas/${name}.json`)));
 
 // schemaName = null: plain text answer, parsed (and repaired if needed) by the Assembler.
-// The Analyste's ~10k-token answer once came back with one bracket wrong and n8n's
-// structured-output check dropped the whole reply (run 686).
+// All three agents answer in text: the Analyste's ~10k-token structured answer came back
+// with one bracket wrong and n8n dropped it (run 686, DeepSeek), and Gemini refuses the
+// Lots/BPU schemas outright ("too many states for serving", run 688).
 const agentParams = (agent, message, sessionSuffix, schemaName, invokeMode) => ({
   agentId: { __rl: true, mode: 'id', value: AGENTS[agent] },
   message,
@@ -257,7 +258,7 @@ const lotsAgent = node({
   config: {
     name: 'Lots',
     onError: 'continueRegularOutput',
-    parameters: ${S(agentParams('lots', '={{ $json.message }}', 'lots-{{ $json.batch }}', 'lots', 'perItem'))}
+    parameters: ${S(agentParams('lots', '={{ $json.message }}', 'lots-{{ $json.batch }}', null, 'perItem'))}
   },
   output: [{ text: '', structuredOutput: { lots: [], non_extraits: [] }, usage: null }]
 });
@@ -291,7 +292,7 @@ const bpuAgent = node({
   config: {
     name: 'BPU',
     onError: 'continueRegularOutput',
-    parameters: ${S(agentParams('bpu', '={{ $json.message }}', 'bpu-{{ $json.batch }}', 'bpu', 'perItem'))}
+    parameters: ${S(agentParams('bpu', '={{ $json.message }}', 'bpu-{{ $json.batch }}', null, 'perItem'))}
   },
   output: [{ text: '', structuredOutput: { lignes: [], bordereau_etat: 'vierge', non_extraits: [] }, usage: null }]
 });
