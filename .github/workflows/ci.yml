@@ -30,3 +30,22 @@ jobs:
         run: python -c "from liteparse import models; print(models.pull('ocria-nano', quiet=True))"
       - name: Integration tests (real model)
         run: pytest -q -m integration
+
+  modal-token:
+    # Read-only check that the Modal token secrets are well-formed and accepted.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Modal client
+        run: pip install modal==1.6.4
+      - name: Check token shape (values are never printed)
+        run: python scripts/check_secrets.py
+      - name: Check Modal accepts the token (read-only)
+        run: modal app list
