@@ -55,3 +55,21 @@ def test_chunker_joins_table_across_pages(parser):
     tables = [c for c in chunks if c.type == "table"]
     assert all(c.content.splitlines()[0] == "| Item | Qty | Price |" for c in tables)
     assert sum(len(c.content.splitlines()) - 2 for c in tables) == 60
+
+
+def _words_found(expected: str, got: str) -> float:
+    words = expected.split()
+    return sum(w in got for w in words) / len(words)
+
+
+def test_french_scan_keeps_accents(parser):
+    result = parser.parse((FIXTURES / "french_scan.pdf").read_bytes())
+    assert "Conditions générales" in result.text
+    assert _words_found("Le délai de paiement est de trente jours à compter", result.text) >= 0.9
+
+
+def test_arabic_scan_recovered(parser):
+    result = parser.parse((FIXTURES / "arabic_scan.pdf").read_bytes())
+    assert "شروط الدفع" in result.text
+    expected = "يجب دفع الفواتير خلال ثلاثين يوما من تاريخ الاستلام"
+    assert _words_found(expected, result.text) >= 0.8

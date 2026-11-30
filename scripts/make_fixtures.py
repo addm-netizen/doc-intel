@@ -100,6 +100,42 @@ def corrupt(src: Path, path: Path) -> None:
     path.write_bytes(src.read_bytes()[:2048])
 
 
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+FRENCH = {
+    "heading": "Conditions générales",
+    "body": [
+        "Le délai de paiement est de trente jours à compter",
+        "de la réception de la facture. Les pénalités de",
+        "retard s'appliquent dès le premier jour ouvré.",
+    ],
+}
+ARABIC = {
+    "heading": "شروط الدفع",
+    "body": [
+        "يجب دفع الفواتير خلال ثلاثين يوما من تاريخ الاستلام",
+        "تطبق غرامات التأخير من اليوم الأول",
+    ],
+}
+
+
+def _text_scan(path: Path, text: dict, rtl: bool) -> None:
+    """Render a shaped text page (raqm) as a 250-dpi image-only PDF, like a scan."""
+    from PIL import ImageDraw, ImageFont
+
+    w, h = int(8.27 * 250), int(11.69 * 250)
+    img = Image.new("L", (w, h), 255)
+    draw = ImageDraw.Draw(img)
+    head, body = ImageFont.truetype(FONT, 64), ImageFont.truetype(FONT, 40)
+    opts = {"direction": "rtl", "language": "ar"} if rtl else {}
+    x, anchor = (w - 200, "ra") if rtl else (200, "la")
+    draw.text((x, 250), text["heading"], font=head, fill=0, anchor=anchor, **opts)
+    y = 400
+    for line in text["body"]:
+        draw.text((x, y), line, font=body, fill=0, anchor=anchor, **opts)
+        y += 70
+    _image_pdf(path, [img])
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     bd = OUT / "born_digital.pdf"
@@ -109,6 +145,8 @@ def main() -> None:
     blank_scan(OUT / "blank_scan.pdf")
     encrypted(bd, OUT / "encrypted.pdf")
     corrupt(bd, OUT / "corrupt.pdf")
+    _text_scan(OUT / "french_scan.pdf", FRENCH, rtl=False)
+    _text_scan(OUT / "arabic_scan.pdf", ARABIC, rtl=True)
     for p in sorted(OUT.glob("*.pdf")):
         print(f"{p.name}: {p.stat().st_size} bytes")
 

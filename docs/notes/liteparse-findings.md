@@ -58,3 +58,14 @@ text empty), not by an exception.
   `WORKER_CPU` from config anyway.
 - End-to-end ≈ 0.38 s/page/core including rendering + layout — in line with the
   model card's 426 ms/page/core. A 100-page scan on 8 cores ≈ 10–20 s.
+
+## French and Arabic scans
+Generated 250-dpi image-only pages (DejaVu Sans, shaped with raqm), in
+`tests/fixtures/french_scan.pdf` and `arabic_scan.pdf`:
+- French: text recovered exactly, accents included ("Conditions générales",
+  "délai", "pénalités", "dès"); heading detected.
+- Arabic (RTL): text recovered exactly in logical order ("شروط الدفع", full body
+  lines); heading detected. The page Markdown keeps right-alignment padding
+  (leading spaces) on Arabic lines.
+These are clean synthetic scans; real tenders (noise, stamps, skew, mixed
+French/Arabic lines) still need checking with `scripts/eval_dump.py`.
