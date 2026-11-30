@@ -1,7 +1,8 @@
 """End-to-end check of a deployed doc-intel service.
 
 Uploads a PDF, waits for the job, checks the result has a table chunk and that the
-webhook was delivered (to the service's own /healthz), then deletes the job.
+webhook was delivered (to the service's own /healthz), then uploads a ZIP dossier and
+checks its multi-file result. Both jobs are deleted afterwards.
 
 Run:  DOC_INTEL_API_KEY=... python scripts/smoke_test.py [--base-url URL] [--pdf PATH]
 Without --base-url the URL is looked up from the deployed Modal app (needs a Modal token).
@@ -17,7 +18,9 @@ from pathlib import Path
 
 import httpx
 
-DEFAULT_PDF = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "born_digital.pdf"
+FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
+DEFAULT_PDF = FIXTURES / "born_digital.pdf"
+DEFAULT_ZIP = FIXTURES / "dossier.zip"
 
 
 class SmokeFailure(RuntimeError):
@@ -36,6 +39,7 @@ def smoke(
     api_key: str,
     pdf: bytes,
     *,
+    zip_bytes: bytes | None = None,
     timeout_s: float = 300,
     webhook_wait_s: float = 120,
     poll_s: float = 3,
@@ -84,7 +88,7 @@ def smoke(
             job = _check(client.get(f"{base_url}/v1/jobs/{job_id}", headers=auth), 200, "get job")
         if job["webhook"]["status"] != "delivered":
             raise SmokeFailure(f"webhook not delivered: {job['webhook']}")
-        return {
+        summary = {
             "job_id": job_id,
             "status": job["status"],
             "seconds_to_result": elapsed,
@@ -93,6 +97,51 @@ def smoke(
             "table_chunks": len(tables),
             "webhook": job["webhook"]["status"],
         }
+    finally:
+        client.delete(f"{base_url}/v1/jobs/{job_id}", headers=auth)
+    if zip_bytes is not None:
+        summary["dossier"] = _smoke_dossier(
+            client, base_url, auth, zip_bytes, timeout_s=timeout_s, poll_s=poll_s, sleep=sleep
+        )
+    return summary
+
+
+def _smoke_dossier(client, base_url, auth, zip_bytes, *, timeout_s, poll_s, sleep) -> dict:
+    """Upload a ZIP dossier and check the multi-file result (schema 2)."""
+    created = _check(
+        client.post(
+            f"{base_url}/v1/jobs",
+            files={"file": ("smoke-dossier.zip", zip_bytes, "application/zip")},
+            data={"webhook_url": f"{base_url}/healthz"},
+            headers=auth,
+        ),
+        202,
+        "create dossier job",
+    )
+    job_id = created["job_id"]
+    try:
+        waited = 0.0
+        while True:
+            job = _check(client.get(f"{base_url}/v1/jobs/{job_id}", headers=auth), 200, "get job")
+            if job["status"] in ("succeeded", "failed"):
+                break
+            if waited >= timeout_s:
+                raise SmokeFailure(f"dossier {job_id} still {job['status']} after {timeout_s}s")
+            sleep(poll_s)
+            waited += poll_s
+        if job["status"] != "succeeded":
+            raise SmokeFailure(f"dossier {job_id} failed: {job.get('error')}")
+        result = _check(
+            client.get(f"{base_url}/v1/jobs/{job_id}/result", headers=auth), 200, "get result"
+        )
+        parsed = [f for f in result.get("files", []) if f["status"] == "parsed"]
+        tables = [c for c in result["chunks"] if c["type"] == "table"]
+        if result.get("schema") != "2" or len(parsed) < 5 or not tables:
+            raise SmokeFailure(
+                f"dossier result incomplete: schema={result.get('schema')} "
+                f"parsed={len(parsed)} tables={len(tables)}"
+            )
+        return {"status": job["status"], "parsed_files": len(parsed), "table_chunks": len(tables)}
     finally:
         client.delete(f"{base_url}/v1/jobs/{job_id}", headers=auth)
 
@@ -110,6 +159,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base-url")
     ap.add_argument("--pdf", type=Path, default=DEFAULT_PDF)
+    ap.add_argument("--zip", type=Path, default=DEFAULT_ZIP)
     args = ap.parse_args()
     key = os.environ.get("DOC_INTEL_API_KEY", "")
     if not key:
@@ -119,7 +169,9 @@ def main() -> int:
     print(f"smoke test against {base}")
     with httpx.Client(timeout=60) as client:
         try:
-            summary = smoke(client, base, key, args.pdf.read_bytes())
+            summary = smoke(
+                client, base, key, args.pdf.read_bytes(), zip_bytes=args.zip.read_bytes()
+            )
         except SmokeFailure as exc:
             print(f"SMOKE TEST FAILED: {exc}", file=sys.stderr)
             return 1
