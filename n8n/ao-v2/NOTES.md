@@ -36,6 +36,10 @@ User preferences: none saved (checked 2026-11-30).
   53.1k in / 14.4k out ≈ $0.017, 78 s. Gemini Analyste called workspace tools (ls, find,
   write file) before answering — 58k of its input tokens.
 
+- Owner then chose `gemini-3.8-flash` ($0.75 / $3.75 per 1M) for all three agents. Prompts
+  now say "no tools" (Flash Lite wandered through workspace tools) and BPU gives bare lot
+  numbers. Budget guardrails kept: $0.15 per session, $10 per month per agent.
+
 ## Model facts (discover_agent_assets, 2026-11-30)
 - `deepseek-flash` = DeepSeek V4.1 Flash: context 1,048,576 tokens, output 393,216;
   cost per 1M tokens: input $0.15, output $0.60, cache read $0.003.
