@@ -452,8 +452,8 @@ Fixtures must not contain customer data; use public sample PDFs.
   the evaluation **first** (`eval_dump.py` + benchmark on sample documents,
   public sample PDFs to start, the owner's own documents when available,
   never committed), before the service is built around
-  the model. The OCR engine is a config value (`OCR_BACKEND`, default
-  `ocria-nano`, alternative `tesseract`) so switching needs no code change.
+  the model. **Owner decision: OCRia-nano-1 is the only OCR engine; no
+  Tesseract anywhere** (not installed, not configurable, no fallback).
   Launch bar (designer's proposal): on a hand-checked sample, body text
   readable with only occasional character errors, headings detected, and
   tables intact with the right rows and columns.
