@@ -30,10 +30,15 @@ def _fallback_name(content_type: str, index: int) -> str:
 
 
 def _text_of(part: EmailMessage) -> str:
-    try:
-        return str(part.get_content())
-    except (LookupError, UnicodeError, KeyError):
-        return decode_text(part.get_payload(decode=True) or b"")
+    """Decode with the declared charset when it is valid, else detect (never U+FFFD-filled)."""
+    raw = part.get_payload(decode=True) or b""
+    charset = part.get_content_charset()
+    if charset:
+        try:
+            return raw.decode(charset, errors="strict")
+        except (LookupError, UnicodeError):
+            pass
+    return decode_text(raw)
 
 
 def _is_attachment(part: EmailMessage) -> bool:
@@ -102,12 +107,24 @@ def _msg(data: bytes) -> Email:
             if html:
                 body = html_to_markdown(html if isinstance(html, str) else decode_text(html))
         attachments: list[tuple[str, bytes]] = []
+        unreadable: list[str] = []
         for att in getattr(msg, "attachments", None) or []:
+            name = getattr(att, "longFilename", None) or getattr(att, "shortFilename", None)
             payload = att.data
             if not isinstance(payload, bytes | bytearray):
-                continue  # embedded message objects: not supported
-            name = getattr(att, "longFilename", None) or getattr(att, "shortFilename", None)
+                # Embedded message: export it as a .msg so it can be expanded later.
+                try:
+                    payload = payload.exportBytes(allowBadEmbed=True)
+                except Exception:
+                    unreadable.append(name or f"attachment-{len(attachments) + 1}")
+                    continue
+                name = name or f"attachment-{len(attachments) + 1}"
+                if not name.lower().endswith(".msg"):
+                    name += ".msg"
             attachments.append((name or f"attachment-{len(attachments) + 1}", bytes(payload)))
+        for name in unreadable:
+            body += f"\n\n*(pièce jointe illisible : {name})*"
+        body = body.strip()
         return Email(
             subject=str(msg.subject or ""),
             sender=str(msg.sender or ""),

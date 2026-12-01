@@ -124,3 +124,62 @@ def test_eml_nested_message_attachment_gets_name():
     mail = read_email(msg.as_bytes(), "eml")
     assert [n for n, _ in mail.attachments] == ["attachment-1.eml"]
     assert b"inner" in mail.attachments[0][1]
+
+
+def _raw_eml(content_type: str, body: bytes, cte: str = "8bit") -> bytes:
+    return (
+        b"From: a@x.fr\r\nTo: b@x.fr\r\nSubject: S\r\nMIME-Version: 1.0\r\n"
+        b"Content-Type: " + content_type.encode() + b"\r\n"
+        b"Content-Transfer-Encoding: " + cte.encode() + b"\r\n\r\n" + body
+    )
+
+
+def test_eml_declared_windows_1256_body():
+    raw = _raw_eml('text/plain; charset="windows-1256"', "مرحبا بالعالم".encode("cp1256"))
+    assert read_email(raw, "eml").body_markdown.strip() == "مرحبا بالعالم"
+
+
+def test_eml_declared_windows_1252_body():
+    raw = _raw_eml("text/plain; charset=windows-1252", "Café “Paris”".encode("cp1252"))
+    assert read_email(raw, "eml").body_markdown.strip() == "Café “Paris”"
+
+
+def test_eml_unknown_charset_falls_back():
+    raw = _raw_eml("text/plain; charset=x-nonexistent", "Café à Paris".encode())
+    assert read_email(raw, "eml").body_markdown.strip() == "Café à Paris"
+
+
+def test_eml_wrong_declared_charset_falls_back():
+    raw = _raw_eml("text/plain; charset=us-ascii", "Café à Paris".encode("cp1252"))
+    assert read_email(raw, "eml").body_markdown.strip() == "Café à Paris"
+
+
+def test_eml_undeclared_charset_8bit_body():
+    raw = _raw_eml("text/plain", "Café à Paris".encode("cp1252"))
+    assert read_email(raw, "eml").body_markdown.strip() == "Café à Paris"
+
+
+def test_msg_embedded_message_exported_as_msg(monkeypatch):
+    embedded = SimpleNamespace(exportBytes=lambda allowBadEmbed=False: b"\xd0\xcf-inner")
+    broken = SimpleNamespace(exportBytes=lambda allowBadEmbed=False: 1 / 0)
+    fake = SimpleNamespace(
+        subject="S",
+        sender="a",
+        to="b",
+        date="d",
+        body="corps",
+        htmlBody=None,
+        close=lambda: None,
+        attachments=[
+            SimpleNamespace(longFilename=None, shortFilename=None, data=embedded),
+            SimpleNamespace(longFilename="fw.msg", data=embedded),
+            SimpleNamespace(longFilename="bad", data=broken),
+        ],
+    )
+    monkeypatch.setattr(emails, "_open_msg", lambda data: fake)
+    mail = read_email(b"x", "msg")
+    assert mail.attachments == [
+        ("attachment-1.msg", b"\xd0\xcf-inner"),
+        ("fw.msg", b"\xd0\xcf-inner"),
+    ]
+    assert "illisible : bad" in mail.body_markdown
