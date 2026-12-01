@@ -8,13 +8,19 @@ import csv
 import io
 import json
 import re
+import shutil
+import subprocess
+import tempfile
 import zipfile
+from pathlib import Path
+from typing import Literal
 from xml.dom import minidom
 
 from bs4 import BeautifulSoup
 from charset_normalizer import from_bytes
 from liteparse import LayoutBlock, LayoutCell, ParsedPage
 from markdownify import markdownify
+from PIL import Image
 
 from .archive import KINDS, detect_kind
 from .chunker import render_table
@@ -326,3 +332,65 @@ def text_pages(data: bytes, kind: str) -> list[ParsedPage]:
     elif kind not in ("txt", "md"):
         raise ValueError(f"not a text kind: {kind}")
     return markdown_pages(text)
+
+
+_CONVERT_MAGIC = {
+    "pptx": b"PK\x03\x04",
+    "odp": b"PK\x03\x04",
+    "ods": b"PK\x03\x04",
+    "ppt": _OLE2,
+    "rtf": b"{\\rtf",
+}
+
+
+def _convert_failed(message: str) -> Exception:
+    from .dossier import JobFailure  # late import: dossier imports this module
+
+    return JobFailure("convert_failed", message)
+
+
+def lo_convert(
+    data: bytes, src_ext: str, target: Literal["pdf", "xlsx"], timeout_s: int = 120
+) -> bytes:
+    """Convert an Office file with headless LibreOffice (private profile per call)."""
+    magic = _CONVERT_MAGIC.get(src_ext)
+    if magic and not data.startswith(magic):  # LibreOffice would open garbage as plain text
+        raise _convert_failed(f"the file is not a valid .{src_ext} file")
+    tmp = Path(tempfile.mkdtemp(prefix="lo_"))
+    try:
+        src = tmp / f"in.{src_ext}"
+        src.write_bytes(data)
+        out_dir = tmp / "out"
+        cmd = [
+            "soffice",
+            f"-env:UserInstallation=file://{tmp}/profile",
+            "--headless",
+            "--norestore",
+            "--convert-to",
+            target,
+            "--outdir",
+            str(out_dir),
+            str(src),
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=timeout_s, check=False)
+        except subprocess.TimeoutExpired:
+            raise _convert_failed(f"conversion of the .{src_ext} file timed out") from None
+        except OSError as exc:
+            raise _convert_failed(f"LibreOffice could not be started: {exc}") from None
+        result = out_dir / f"in.{target}"
+        if proc.returncode != 0 or not result.is_file() or result.stat().st_size == 0:
+            raise _convert_failed(f"the .{src_ext} file could not be converted to {target}")
+        return result.read_bytes()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def to_png(data: bytes) -> bytes:
+    """First frame of any Pillow-readable image, as PNG."""
+    with Image.open(io.BytesIO(data)) as img:
+        img.seek(0)
+        frame = img if img.mode in ("RGB", "L") else img.convert("RGB")
+        out = io.BytesIO()
+        frame.save(out, "PNG")
+    return out.getvalue()

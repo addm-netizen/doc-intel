@@ -21,10 +21,11 @@ dependencies = [
   "beautifulsoup4",
   "charset-normalizer",
   "extract-msg",
+  "Pillow",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff", "reportlab", "pikepdf", "Pillow", "xlwt"]
+dev = ["pytest", "ruff", "reportlab", "pikepdf", "xlwt", "python-pptx"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

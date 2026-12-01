@@ -265,3 +265,70 @@ def test_build_parser_splits_cores_across_pool():
 def test_corrupt_zip_fails_job(bad):
     job, _ = run(bad, FakeParser({}))
     assert (job.status, job.error.code) == ("failed", "corrupt")
+
+
+def _entry(kind: str, data: bytes, name: str = "f"):
+    from doc_intel.archive import Entry
+
+    return Entry(file_name=name, path=name, kind=kind, data=data, status="ok")
+
+
+def test_parse_any_routes_text_kinds():
+    from doc_intel.dossier import parse_any
+
+    parser = FakeParser({})
+    parsed = parse_any(_entry("csv", b"a,b\n1,2\n"), parser)
+    assert parser.calls == []
+    assert parsed.total_pages == 1 and parsed.page_errors == []
+    assert "| a | b |" in parsed.pages[0].markdown
+    assert parsed.text == "\n\n".join(p.markdown for p in parsed.pages)
+
+
+def test_parse_any_routes_email():
+    from doc_intel.dossier import parse_any
+
+    eml = (
+        b"From: a@example.com\nTo: b@example.com\nSubject: Hello\n"
+        b"Content-Type: text/plain; charset=utf-8\n\nBonjour\n"
+    )
+    parser = FakeParser({})
+    parsed = parse_any(_entry("eml", eml), parser)
+    assert parser.calls == []
+    assert parsed.pages[0].markdown.startswith("**De :**")
+
+
+def test_parse_any_converts_other_images_to_png(monkeypatch):
+    from PIL import Image
+
+    from doc_intel.dossier import parse_any
+
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), "white").save(buf, "BMP")
+    parser = FakeParser({})
+    seen = []
+    parser.parse = lambda data: seen.append(data) or result("img")
+    parse_any(_entry("image", buf.getvalue()), parser)
+    assert seen[0].startswith(b"\x89PNG")
+
+
+def test_parse_any_png_goes_straight_to_parser():
+    from doc_intel.dossier import parse_any
+
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+    parser = FakeParser({png: result("p")})
+    parse_any(_entry("image", png), parser)
+    assert parser.calls == [png]
+
+
+def test_parse_any_presentation_via_pdf(monkeypatch):
+    from doc_intel import dossier
+    from doc_intel.formats import lo_convert  # noqa: F401
+
+    seen = {}
+    monkeypatch.setattr(
+        dossier, "lo_convert", lambda data, ext, target: seen.update(ext=ext, t=target) or b"%PDF-x"
+    )
+    parser = FakeParser({b"%PDF-x": result("deck")})
+    dossier.parse_any(_entry("pptx", b"zz"), parser)
+    assert seen == {"ext": "pptx", "t": "pdf"}
+    assert parser.calls == [b"%PDF-x"]

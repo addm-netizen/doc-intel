@@ -12,13 +12,17 @@ from typing import Literal
 from .archive import ArchiveRejected, Entry, Limits, expand
 from .chunker import Chunk, chunk_pages
 from .config import Settings
+from .emails import email_pages, read_email
 from .excel import parse_workbook
+from .formats import TEXT_KINDS, lo_convert, text_pages, to_png
 from .models import Job, JobError
 from .tokens import get_token_counter
 
 OCR_BACKEND = "ocria-nano"
 DPI = 250
 OFFICE_KINDS = ("doc", "docx", "odt")
+_NATIVE_IMAGES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"II*\x00", b"MM\x00*")
+PRESENTATION_KINDS = ("pptx", "ppt", "odp", "rtf")
 _FILE_CODES = {"corrupt_pdf": "corrupt", "internal_error": "parse_error"}
 
 
@@ -29,16 +33,30 @@ class JobFailure(Exception):
         self.message = message
 
 
+def _native(pages) -> SimpleNamespace:
+    return SimpleNamespace(
+        pages=pages,
+        text="\n\n".join(p.markdown for p in pages),
+        total_pages=len(pages),
+        page_errors=[],
+    )
+
+
 def parse_any(entry: Entry, parser):
     """Parse one file; returns an object with pages, text, total_pages, page_errors."""
-    if entry.kind in ("xlsx", "xls"):
-        pages = parse_workbook(entry.data, entry.kind)
-        return SimpleNamespace(
-            pages=pages,
-            text="\n\n".join(p.markdown for p in pages),
-            total_pages=len(pages),
-            page_errors=[],
-        )
+    kind = entry.kind
+    if kind in ("xlsx", "xls"):
+        return _native(parse_workbook(entry.data, kind))
+    if kind == "ods":
+        return _native(parse_workbook(lo_convert(entry.data, "ods", "xlsx"), "xlsx"))
+    if kind in ("eml", "msg"):
+        return _native(email_pages(read_email(entry.data, kind)))
+    if kind in TEXT_KINDS:
+        return _native(text_pages(entry.data, kind))
+    if kind in PRESENTATION_KINDS:
+        return parser.parse(lo_convert(entry.data, kind, "pdf"))
+    if kind == "image" and not entry.data.startswith(_NATIVE_IMAGES):
+        return parser.parse(to_png(entry.data))
     if entry.kind in OFFICE_KINDS:  # liteparse converts Office files from a path (LibreOffice)
         fd, path = tempfile.mkstemp(suffix="." + entry.kind)
         try:
