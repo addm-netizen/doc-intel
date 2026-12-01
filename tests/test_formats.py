@@ -81,6 +81,12 @@ def test_detect_binary_without_signature_is_unsupported():
     assert detect_any(bytes(range(0, 16)) * 8, "blob") == "unsupported"
 
 
+def test_binary_with_text_extension_is_unsupported():
+    for name in ("x.txt", "x.csv", "x.json"):
+        assert detect_any(b"\x00\x01\x02" * 100, name) == "unsupported"
+    assert detect_any("a,b\n".encode("utf-16"), "x.csv") == "csv"
+
+
 def test_decode_windows_1256_arabic():
     assert decode_text("مناقصة".encode("cp1256")) == "مناقصة"
 

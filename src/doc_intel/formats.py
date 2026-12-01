@@ -105,10 +105,15 @@ def _office_zip_kind(data: bytes) -> str | None:
     return None
 
 
+_WIDE_BOMS = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
+
+
+def _has_binary_nul(data: bytes) -> bool:
+    return b"\x00" in data[:8192] and not data.startswith(_WIDE_BOMS)
+
+
 def _looks_like_text(data: bytes) -> bool:
     head = data[:8192]
-    if b"\x00" in head and not head.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return False
     try:
         head.decode("utf-8")
         return True
@@ -140,6 +145,8 @@ def detect_any(data: bytes, name: str) -> str:
             return "ppt"
         if lower.endswith(".msg"):
             return "msg"
+        return "unsupported"
+    if _has_binary_nul(data):
         return "unsupported"
     for ext, ext_kind in _EXTENSION_KINDS.items():
         if lower.endswith(ext):
