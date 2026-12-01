@@ -7,8 +7,10 @@ turned into Markdown and cut into pages at line ends so they chunk like any othe
 import csv
 import io
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import zipfile
@@ -334,6 +336,8 @@ def text_pages(data: bytes, kind: str) -> list[ParsedPage]:
     return markdown_pages(text)
 
 
+_SOFFICE = "soffice"
+# Guard: without it LibreOffice would "convert" non-matching bytes as plain text.
 _CONVERT_MAGIC = {
     "pptx": b"PK\x03\x04",
     "odp": b"PK\x03\x04",
@@ -341,6 +345,14 @@ _CONVERT_MAGIC = {
     "ppt": _OLE2,
     "rtf": b"{\\rtf",
 }
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
 
 
 def _convert_failed(message: str) -> Exception:
@@ -354,7 +366,7 @@ def lo_convert(
 ) -> bytes:
     """Convert an Office file with headless LibreOffice (private profile per call)."""
     magic = _CONVERT_MAGIC.get(src_ext)
-    if magic and not data.startswith(magic):  # LibreOffice would open garbage as plain text
+    if magic and not data.startswith(magic):
         raise _convert_failed(f"the file is not a valid .{src_ext} file")
     tmp = Path(tempfile.mkdtemp(prefix="lo_"))
     try:
@@ -362,7 +374,7 @@ def lo_convert(
         src.write_bytes(data)
         out_dir = tmp / "out"
         cmd = [
-            "soffice",
+            _SOFFICE,
             f"-env:UserInstallation=file://{tmp}/profile",
             "--headless",
             "--norestore",
@@ -373,11 +385,20 @@ def lo_convert(
             str(src),
         ]
         try:
-            proc = subprocess.run(cmd, capture_output=True, timeout=timeout_s, check=False)
-        except subprocess.TimeoutExpired:
-            raise _convert_failed(f"conversion of the .{src_ext} file timed out") from None
+            # own process group: soffice is a wrapper around oosplash/soffice.bin
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
         except OSError as exc:
             raise _convert_failed(f"LibreOffice could not be started: {exc}") from None
+        try:
+            proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            _kill_group(proc)
+            raise _convert_failed(f"conversion of the .{src_ext} file timed out") from None
         result = out_dir / f"in.{target}"
         if proc.returncode != 0 or not result.is_file() or result.stat().st_size == 0:
             raise _convert_failed(f"the .{src_ext} file could not be converted to {target}")
@@ -388,9 +409,12 @@ def lo_convert(
 
 def to_png(data: bytes) -> bytes:
     """First frame of any Pillow-readable image, as PNG."""
-    with Image.open(io.BytesIO(data)) as img:
-        img.seek(0)
-        frame = img if img.mode in ("RGB", "L") else img.convert("RGB")
-        out = io.BytesIO()
-        frame.save(out, "PNG")
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            img.seek(0)
+            frame = img if img.mode in ("RGB", "L") else img.convert("RGB")
+            out = io.BytesIO()
+            frame.save(out, "PNG")
+    except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError) as exc:
+        raise _convert_failed(f"the image could not be read: {exc}") from None
     return out.getvalue()
