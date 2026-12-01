@@ -384,6 +384,7 @@ def test_empty_text_file_fails_with_no_text():
     job, res = run(
         make_zip({"e.txt": b"  \n", "ok.pdf": ok}), FakeParser({ok: result("OK")}), output="both"
     )
+    assert job.status == "succeeded"
     f = res["files"][0]
     assert (f["status"], f["error"]["code"]) == ("failed", "no_text")
 
@@ -401,3 +402,22 @@ def test_markdown_cap(monkeypatch):
     assert job.status == "succeeded"
     status = {f["file_name"]: (f["status"], (f["error"] or {}).get("code")) for f in res["files"]}
     assert status == {"long.txt": ("failed", "too_large"), "ok.pdf": ("parsed", None)}
+
+
+def test_single_empty_txt_parse_job_fails_with_no_text():
+    job, res = run(b"  \n", FakeParser({}), kind="txt", filename="a.txt", output="both")
+    assert (job.status, job.error.code) == ("failed", "no_text")
+    assert res is None
+
+
+def test_single_long_pdf_parse_job_fails_with_too_many_pages():
+    data = pdf("long")
+    job, _ = run(
+        data,
+        FakeParser({data: result("L", 6)}),
+        kind="pdf",
+        filename="l.pdf",
+        output="both",
+        max_pages=5,
+    )
+    assert (job.status, job.error.code) == ("failed", "too_many_pages")

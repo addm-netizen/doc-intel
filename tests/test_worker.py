@@ -243,7 +243,8 @@ def test_markdown_only_skips_chunking(store, monkeypatch):
     monkeypatch.setattr(dossier, "chunks_for", boom)
     store.update_job("job_1", kind="txt", filename="a.txt", output="markdown", webhook_url="")
     store.pdfs["job_1"] = b"hello"
-    run(store, FakeParser())
+    notified = run(store, FakeParser())
+    assert notified == []
     res = store.read_result("job_1")
     assert "chunks" not in res and "hello" in res["markdown"]
     assert res["stats"]["chunks"] == 0

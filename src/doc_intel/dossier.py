@@ -200,6 +200,8 @@ def parse_files(
             f"the dossier has {counted} pages; the limit is {settings.max_dossier_pages}",
         )
     if not parsed:
+        if full and len(files) == 1 and files[0].error:  # one file: report its own error
+            raise JobFailure(files[0].error.code, files[0].error.message)
         lines = [f"{f.file_name}: {f.status} ({f.error.code if f.error else '-'})" for f in files]
         raise JobFailure("no_readable_files", "no file could be read: " + "; ".join(lines))
     return files
