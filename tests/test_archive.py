@@ -272,3 +272,15 @@ def test_unreadable_email_is_skipped_corrupt(monkeypatch):
     monkeypatch.setattr("doc_intel.emails.read_email", boom)
     entries = expand(b"x", "m.msg", Limits(), lambda d, n: "msg")
     assert [(e.status, e.error_code) for e in entries] == [("skipped", "corrupt")]
+
+
+def test_zip_too_deep_message_is_unchanged():
+    data = make_zip({"a.zip": {"b.zip": {"c.pdf": PDF}}})
+    entries = expand(data, "d.zip", Limits(max_depth=1))
+    assert entries[0].error_message == "ZIP nested too deep"
+
+
+def test_duplicate_attachment_names_are_made_unique():
+    outer = make_eml(pdf_att("invoice.pdf"), pdf_att("invoice.pdf"))
+    entries = expand(outer, "o.eml", Limits(), detect_any)
+    assert [e.file_name for e in entries[1:]] == ["invoice.pdf", "invoice (2).pdf"]

@@ -139,7 +139,8 @@ class _Expander:
         kind = self.detect(data, name)
         if kind in ("zip", "eml", "msg"):
             if depth + 1 > self.limits.max_depth:
-                self.add(path, kind, None, "skipped", "too_large", "nested too deep")
+                what = "ZIP" if kind == "zip" else "email"
+                self.add(path, kind, None, "skipped", "too_large", f"{what} nested too deep")
             elif kind == "zip":
                 self.zip(data, path + "/", depth + 1)
             else:
