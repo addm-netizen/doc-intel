@@ -1,10 +1,13 @@
 import io
 import zipfile
+from email import message_from_bytes, policy
+from email.message import EmailMessage
 
 import openpyxl
 import pytest
 
 from doc_intel.archive import ArchiveRejected, Limits, detect_kind, expand
+from doc_intel.formats import detect_any
 
 PDF = b"%PDF-1.7\n" + b"x" * 50
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
@@ -164,3 +167,108 @@ def test_depth_limit():
     assert by_name["ok.pdf"].status == "ok"
     assert by_name["l2.zip"].status == "skipped"
     assert by_name["l2.zip"].error_code == "too_large"
+
+
+def make_eml(*attachments: tuple[str, bytes, str]) -> bytes:
+    msg = EmailMessage()
+    msg["Subject"] = "hi"
+    msg["From"] = "a@example.com"
+    msg["To"] = "b@example.com"
+    msg.set_content("body")
+    for name, data, mime in attachments:
+        if mime == "message/rfc822":
+            msg.add_attachment(message_from_bytes(data, policy=policy.default), filename=name)
+        else:
+            maintype, subtype = mime.split("/")
+            msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=name)
+    return msg.as_bytes()
+
+
+def pdf_att(name="a.pdf"):
+    return (name, PDF, "application/pdf")
+
+
+def by_path(entries):
+    return {e.path: e for e in entries}
+
+
+def test_default_detect_is_unchanged():
+    data = make_zip({"a.pdf": PDF, "n/b.png": PNG, "c.bin": b"\x00\x01"})
+    got = [(e.path, e.kind, e.status) for e in expand(data, "d.zip", Limits())]
+    assert got == [
+        ("a.pdf", "pdf", "ok"),
+        ("n/b.png", "image", "ok"),
+        ("c.bin", "unsupported", "skipped"),
+    ]
+
+
+def test_legacy_expand_still_skips_new_kinds():
+    data = make_zip({"notes.txt": b"hello", "deck.pptx": make_zip({"ppt/slides/s1.xml": b"<a/>"})})
+    got = {e.path: e for e in expand(data, "d.zip", Limits())}
+    assert got["notes.txt"].status == "skipped"
+    assert got["notes.txt"].error_code == "unsupported_type"
+    assert got["deck.pptx/ppt/slides/s1.xml"].status == "skipped"  # expanded as a ZIP
+
+
+def test_full_detect_reads_new_kinds():
+    data = make_zip({"notes.txt": b"hello", "deck.pptx": make_zip({"ppt/slides/s1.xml": b"<a/>"})})
+    got = by_path(expand(data, "d.zip", Limits(), detect_any))
+    assert got["notes.txt"].kind == "txt"
+    assert got["deck.pptx"].kind == "pptx"
+
+
+def test_email_in_zip_lists_attachments():
+    data = make_zip({"zip/mail.eml": make_eml(pdf_att())})
+    entries = expand(data, "d.zip", Limits(), detect_any)
+    assert [(e.file_name, e.path, e.kind) for e in entries] == [
+        ("mail.eml", "zip/mail.eml", "eml"),
+        ("a.pdf", "zip/mail.eml/a.pdf", "pdf"),
+    ]
+
+
+def test_top_level_email_expands():
+    entries = expand(make_eml(pdf_att()), "m.eml", Limits(), detect_any)
+    assert [(e.file_name, e.path, e.kind) for e in entries] == [
+        ("m.eml", "m.eml", "eml"),
+        ("a.pdf", "m.eml/a.pdf", "pdf"),
+    ]
+    assert entries[0].data is not None
+
+
+def test_email_attached_to_email_and_zip_attachment():
+    inner = make_eml(("b.csv", b"a,b\n1,2\n", "text/csv"))
+    docs = make_zip({"c.txt": b"hello"})
+    outer = make_eml(("inner.eml", inner, "message/rfc822"), ("docs.zip", docs, "application/zip"))
+    got = by_path(expand(outer, "o.eml", Limits(), detect_any))
+    assert got["o.eml/inner.eml"].kind == "eml"
+    assert got["o.eml/inner.eml/b.csv"].kind == "csv"
+    assert got["o.eml/docs.zip/c.txt"].kind == "txt"
+    assert all(e.status == "ok" for e in got.values())
+
+
+def test_attachment_depth_limit():
+    deep = make_eml(pdf_att())
+    mid = make_eml(("deep.eml", deep, "message/rfc822"))
+    outer = make_eml(("mid.eml", mid, "message/rfc822"))
+    got = by_path(expand(outer, "o.eml", Limits(max_depth=1), detect_any))
+    assert got["o.eml/mid.eml"].status == "ok"
+    skipped = got["o.eml/mid.eml/deep.eml"]
+    assert skipped.status == "skipped"
+    assert skipped.error_code == "too_large"
+    assert "o.eml/mid.eml/deep.eml/a.pdf" not in got
+
+
+def test_attachment_bytes_count_toward_total():
+    outer = make_eml(("a.pdf", PDF + b"y" * 500, "application/pdf"))
+    with pytest.raises(ArchiveRejected) as exc:
+        expand(outer, "o.eml", Limits(max_total_bytes=100), detect_any)
+    assert exc.value.code == "too_large"
+
+
+def test_unreadable_email_is_skipped_corrupt(monkeypatch):
+    def boom(data, kind):
+        raise ValueError("bad")
+
+    monkeypatch.setattr("doc_intel.emails.read_email", boom)
+    entries = expand(b"x", "m.msg", Limits(), lambda d, n: "msg")
+    assert [(e.status, e.error_code) for e in entries] == [("skipped", "corrupt")]
