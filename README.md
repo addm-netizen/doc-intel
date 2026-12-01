@@ -88,7 +88,7 @@ curl -X POST "$BASE/v1/jobs" \
 | Field | Rules |
 |---|---|
 | `file` | required, a PDF (`%PDF-`), ≤ `MAX_FILE_MB` (50) → else `415` / `413` |
-| `webhook_url` | required, `https`, host in `WEBHOOK_HOST_ALLOWLIST` if set → else `422` |
+| `webhook_url` | optional (poll instead); if given: `https`, host in `WEBHOOK_HOST_ALLOWLIST` if set → else `422` |
 | `metadata` | optional JSON object ≤ 4 KB, echoed back in webhook and result |
 | `Idempotency-Key` | optional header; same key within 24 h returns the original job |
 
@@ -147,6 +147,60 @@ curl -X DELETE "$BASE/v1/jobs/$JOB_ID" -H "Authorization: Bearer $KEY"   # 204
 
 Source PDFs are deleted as soon as a job finishes; results and records after
 `RETENTION_DAYS` (7).
+
+## Parse a document
+
+`POST /v1/parse` parses one file (or a ZIP / email with attachments) and returns the
+result in the same call, no webhook needed.
+
+```bash
+curl -X POST "$BASE/v1/parse" \
+  -H "Authorization: Bearer $KEY" \
+  -H "Idempotency-Key: parse-123" \
+  -F file=@dossier.zip \
+  -F output=both
+```
+
+| Field | Rules |
+|---|---|
+| `file` | required, any format in the table below, ≤ `MAX_FILE_MB` → else `415` / `413` |
+| `output` | `chunks`, `markdown` or `both` (default) |
+| `metadata` | optional JSON object ≤ 4 KB, echoed in the result |
+| `wait` | seconds to wait for the result, 0–120 (default 110) |
+| `Idempotency-Key` | optional header; repeating it returns the stored result without parsing again |
+
+The result has `"schema": "parse-1"` with the keys `schema, job_id, output, metadata,
+document, files, chunks, markdown, stats, warnings`:
+
+- `chunks` (for `chunks` and `both`): heading-aware chunks with `file_name` and `path`;
+- `markdown` (for `markdown` and `both`): per parsed file `# <path>`, then each page
+  preceded by `<!-- page <label> -->`;
+- `files` and `warnings` list every file, including failed and skipped ones.
+
+Answers: `200` with the result; `202 {"job_id", "status", "poll": "/v1/parse/<job_id>"}`
+if the job is not done within `wait` (poll `GET /v1/parse/{job_id}` until it answers
+`200`); `422 {"detail": {"code", "message"}}` if the job failed; `415`, `413`, `404`.
+Modal cuts web requests at about 150 s, so keep `wait` below that.
+
+| Kind | How it is read |
+|---|---|
+| PDF, images (PNG, JPEG, TIFF, WebP, BMP, GIF) | liteparse; OCRia-nano-1 only on pages without a text layer |
+| DOCX, DOC, ODT, RTF | LibreOffice, then liteparse |
+| PPTX, PPT, ODP | LibreOffice, then liteparse, one page per slide |
+| XLSX, XLS, ODS | read natively, one page per sheet |
+| CSV, TSV | one Markdown table, 200 rows per page, header repeated |
+| TXT, MD | text (charset detected), one page per ~4,000 characters cut at line ends |
+| HTML | converted to Markdown, paged like text |
+| JSON, XML | pretty-printed in a code block, paged like text |
+| EML, MSG | headers and body as pages; attachments parsed like ZIP members |
+| ZIP | expanded, nested ZIPs and emails included |
+
+Text-format pages do not count toward `MAX_PAGES` / `MAX_DOSSIER_PAGES`; a file whose
+Markdown exceeds 20 MB fails with `too_large`. Attachments and nested archives follow the
+ZIP limits.
+
+There is no warm container by default, so the first call after idle pays a cold start.
+Set `MIN_CONTAINERS=1` to avoid it.
 
 ## Dossiers (ZIP) and other file types
 
