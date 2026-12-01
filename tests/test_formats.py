@@ -36,7 +36,11 @@ def test_detect_any_keeps_legacy_kinds():
 def test_detect_by_signature():
     assert detect_any(b"{\\rtf1\\ansi hello}", "a") == "rtf"
     assert detect_any(b"RIFF\x00\x00\x00\x00WEBPVP8 ", "a") == "image"
-    assert detect_any(b"BM" + b"\x00" * 30, "a") == "image"
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4)).save(buf, "BMP")
+    assert detect_any(buf.getvalue(), "a") == "image"
     assert detect_any(b"GIF89a" + b"\x00" * 10, "a") == "image"
 
 
@@ -173,3 +177,28 @@ def test_invalid_json_keeps_original_text():
 
 def test_empty_text_file_gives_no_pages():
     assert text_pages(b"  \n", "txt") == []
+
+
+def test_bm_text_is_not_a_bmp():
+    assert detect_any(b"BMW,price\n1,2\n", "list.csv") == "csv"
+    assert detect_any(b"BM25 is a ranking function\n", "notes.txt") == "txt"
+    assert detect_any(b"BM25 is a ranking function\n", "NOTES") == "txt"
+
+
+def test_decode_uppercase_french_accents():
+    short = "DÉSIGNATION;QTÉ\n1;CÂBLE"
+    assert decode_text(short.encode("cp1252")) == short
+    long = "DÉSIGNATION;QTÉ;PRIX\n" + "".join(f"{i};CÂBLE ÉLECTRIQUE;{i}\n" for i in range(20))
+    assert len(long.encode("cp1252")) > 64
+    assert decode_text(long.encode("cp1252")) == long
+
+
+def test_decode_long_arabic_cp1256():
+    text = "مناقصة عامة لتوريد الكابلات الكهربائية\n" * 5
+    assert decode_text(text.encode("cp1256")) == text
+
+
+def test_xml_declared_encoding_is_honoured():
+    xml = '<?xml version="1.0" encoding="ISO-8859-1"?><a>Désignation</a>'
+    page = text_pages(xml.encode("latin-1"), "xml")[0]
+    assert "Désignation" in page.markdown

@@ -71,15 +71,18 @@ def decode_text(data: bytes) -> str:
     return _decode_legacy(data)
 
 
-def _arabic_share(text: str) -> float:
-    letters = [c for c in text if ord(c) > 127]
-    return sum("\u0600" <= c <= "\u06ff" for c in letters) / len(letters) if letters else 0.0
+def _is_arabic(text: str) -> bool:
+    """True when Arabic letters dominate: upper-case French accents also decode to Arabic
+    letters under cp1256, so a couple of them among Latin letters must not count."""
+    letters = [c for c in text if c.isalpha()]
+    arabic = sum("\u0600" <= c <= "\u06ff" for c in letters)
+    return arabic >= 3 and arabic / len(letters) >= 0.5
 
 
 def _decode_legacy(data: bytes) -> str:
     """Single-byte fallback: the detector is unreliable on short texts, so Arabic is tested
     directly and the Windows code pages are the default."""
-    if _arabic_share(arabic := data.decode("cp1256", errors="replace")) > 0.5:
+    if _is_arabic(arabic := data.decode("cp1256", errors="replace")):
         return arabic
     if len(data) >= 64:
         best = from_bytes(data, cp_isolation=_LEGACY_CHARSETS).best()
@@ -124,6 +127,16 @@ def _looks_like_text(data: bytes) -> bool:
     return from_bytes(head).best() is not None
 
 
+def _is_bmp(data: bytes) -> bool:
+    """ "BM" alone also starts plain text: check reserved bytes and the DIB header size."""
+    return (
+        data.startswith(b"BM")
+        and len(data) >= 18
+        and data[6:10] == b"\x00\x00\x00\x00"
+        and int.from_bytes(data[14:18], "little") in (12, 40, 52, 56, 108, 124)
+    )
+
+
 def detect_any(data: bytes, name: str) -> str:
     """Kind of a file, one of FULL_KINDS, or "unsupported". Refines archive.detect_kind."""
     kind = detect_kind(data, name)
@@ -136,8 +149,10 @@ def detect_any(data: bytes, name: str) -> str:
         return _office_zip_kind(data) or "unsupported"
     if data.startswith(b"{\\rtf"):
         return "rtf"
-    if (data.startswith(b"RIFF") and data[8:12] == b"WEBP") or data.startswith(
-        (b"BM", b"GIF87a", b"GIF89a")
+    if (
+        (data.startswith(b"RIFF") and data[8:12] == b"WEBP")
+        or data.startswith((b"GIF87a", b"GIF89a"))
+        or _is_bmp(data)
     ):
         return "image"
     if data.startswith(_OLE2):
@@ -288,9 +303,9 @@ def _pretty_json(text: str) -> str:
         return text
 
 
-def _pretty_xml(text: str) -> str:
-    try:
-        pretty = minidom.parseString(text.encode("utf-8")).toprettyxml(indent="  ")
+def _pretty_xml(data: bytes, text: str) -> str:
+    try:  # parse the original bytes so the declared encoding is honoured
+        pretty = minidom.parseString(data).toprettyxml(indent="  ")
     except Exception:  # noqa: BLE001 - any parse failure keeps the original text
         return text
     return "\n".join(line for line in pretty.split("\n") if line.strip())
@@ -306,7 +321,7 @@ def text_pages(data: bytes, kind: str) -> list[ParsedPage]:
     elif kind in ("json", "xml"):
         if not text.strip():
             return []
-        body = _pretty_json(text) if kind == "json" else _pretty_xml(text)
+        body = _pretty_json(text) if kind == "json" else _pretty_xml(data, text)
         text = f"```{kind}\n{body.strip()}\n```"
     elif kind not in ("txt", "md"):
         raise ValueError(f"not a text kind: {kind}")
