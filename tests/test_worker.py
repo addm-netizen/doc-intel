@@ -118,6 +118,13 @@ def test_success_writes_result_and_notifies(store):
     assert result["stats"] == {"chunks": len(result["chunks"]), "duration_ms": 2000}
 
 
+def test_no_notify_without_webhook(store):
+    store.update_job("job_1", webhook_url="", webhook={"status": "none"})
+    notified = run(store, FakeParser(good_result()))
+    assert store.get_job("job_1").status == "succeeded"
+    assert notified == []
+
+
 def test_page_errors_become_warnings(store):
     run(store, FakeParser(good_result(page_errors=[PageError(page_num=2, message="bad xref")])))
     assert store.read_result("job_1")["warnings"] == [{"page": 2, "message": "bad xref"}]

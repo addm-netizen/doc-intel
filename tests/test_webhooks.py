@@ -19,9 +19,8 @@ def make_job(status="succeeded", **kw) -> Job:
         filename="a.pdf",
         size_bytes=1,
         metadata={"customer_id": "c1"},
-        webhook_url="https://hooks.example.com/doc",
         created_at=datetime.now(UTC),
-        **kw,
+        **{"webhook_url": "https://hooks.example.com/doc", **kw},
     )
 
 
@@ -105,6 +104,15 @@ def test_delivered_on_first_2xx(store):
     assert json.loads(req.content)["job_id"] == "job_1"
     w = store.get_job("job_1").webhook
     assert (w.status, w.attempts, w.last_error) == ("delivered", 1, None)
+
+
+def test_deliver_does_nothing_without_webhook():
+    store = InMemoryStore()
+    store.create_job(make_job(webhook_url="", webhook={"status": "none"}), b"%PDF")
+    seen, sleeps = run(store, [])
+    assert seen == [] and sleeps == []
+    w = store.get_job("job_1").webhook
+    assert (w.status, w.attempts) == ("none", 0)
 
 
 def test_retries_then_succeeds(store):

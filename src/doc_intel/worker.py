@@ -127,10 +127,11 @@ def process_job(
         made_terminal = store.transition(job_id, "failed", error=error, **common)
     if not made_terminal:
         return
-    try:
-        notify(job_id)  # first: the webhook matters more than cleanup
-    except Exception:  # the sweeper re-drives webhooks that never started
-        log.exception("could not start webhook for %s", job_id)
+    if job.webhook_url:
+        try:
+            notify(job_id)  # first: the webhook matters more than cleanup
+        except Exception:  # the sweeper re-drives webhooks that never started
+            log.exception("could not start webhook for %s", job_id)
     try:
         store.delete_pdf(job_id)
     except Exception:  # the janitor removes leftover uploads

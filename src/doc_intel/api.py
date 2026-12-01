@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, Response
 
 from .archive import detect_kind
 from .config import Settings
-from .models import Job, new_job_id, utcnow
+from .models import Job, WebhookState, new_job_id, utcnow
 from .store import Store
 
 IDEMPOTENCY_WINDOW = timedelta(hours=24)
@@ -100,9 +100,8 @@ def create_app(
     ):
         if file is None:
             raise HTTPException(422, "file is required")
-        if not webhook_url:
-            raise HTTPException(422, "webhook_url is required")
-        _check_webhook(webhook_url, settings.webhook_host_allowlist)
+        if webhook_url:
+            _check_webhook(webhook_url, settings.webhook_host_allowlist)
         meta = _parse_metadata(metadata)
         if idempotency_key:
             existing = store.find_by_idempotency_key(idempotency_key, IDEMPOTENCY_WINDOW)
@@ -118,7 +117,8 @@ def create_app(
             filename=file.filename or "document",
             size_bytes=len(data),
             metadata=meta,
-            webhook_url=webhook_url,
+            webhook_url=webhook_url or "",
+            webhook=WebhookState(status="pending" if webhook_url else "none"),
             created_at=clock(),
             idempotency_key=idempotency_key or None,
             kind=kind,

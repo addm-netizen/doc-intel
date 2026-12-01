@@ -74,7 +74,7 @@ def deliver(
     now: Callable[[], int] = lambda: int(time.time()),
 ) -> None:
     job = store.get_job(job_id)
-    if job is None:
+    if job is None or not job.webhook_url:
         return
     body = json.dumps(build_payload(job, public_base_url), separators=(",", ":")).encode()
     state = WebhookState()
