@@ -16,10 +16,12 @@ from .dossier import (
     check_parsed,
     chunks_for,
     parse_any,
+    parse_files,
     parser_info,
     process_dossier,
 )
 from .models import Job, JobError, utcnow
+from .parse_result import build_parse_result
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -97,7 +99,13 @@ def process_job(
     failure: JobFailure | None = None
     try:
         data = store.read_pdf(job_id)  # the upload, whatever its kind
-        if job.kind == "zip":
+        if job.output is not None:  # a parse job
+            files = parse_files(
+                job, data, parser, settings, full=True, chunks=job.output != "markdown"
+            )
+            result = files
+            total_pages = sum(f.total_pages for f in files if f.status == "parsed")
+        elif job.kind == "zip":
             result, total_pages = process_dossier(job, data, parser, settings)
         else:
             parsed = parse_any(Entry(job.filename, job.filename, job.kind, data, "ok"), parser)
@@ -116,7 +124,9 @@ def process_job(
         current = store.get_job(job_id)
         if current is None or current.is_terminal:
             return
-        if isinstance(result, dict):  # ZIP dossier, schema 2
+        if job.output is not None:
+            result = build_parse_result(current, result, duration_ms)
+        elif isinstance(result, dict):  # ZIP dossier, schema 2
             result["stats"]["duration_ms"] = duration_ms
         else:
             result = _build_result(current, *result, duration_ms)

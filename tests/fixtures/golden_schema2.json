@@ -1,0 +1,191 @@
+{
+  "chunks": [
+    {
+      "bboxes": [],
+      "content": "# A\n\nA page 1 body\n\n# A\n\nA page 2 body",
+      "file_name": "a.pdf",
+      "heading_path": [
+        "A"
+      ],
+      "id": "job_1:0:0000",
+      "index": 0,
+      "page_end": 2,
+      "page_labels": [
+        "1",
+        "2"
+      ],
+      "page_start": 1,
+      "path": "AO/a.pdf",
+      "token_estimate": 10,
+      "type": "text"
+    },
+    {
+      "bboxes": [],
+      "content": "# B\n\nB page 1 body",
+      "file_name": "b.pdf",
+      "heading_path": [
+        "B"
+      ],
+      "id": "job_1:1:0000",
+      "index": 0,
+      "page_end": 1,
+      "page_labels": [
+        "1"
+      ],
+      "page_start": 1,
+      "path": "AO/sub/b.pdf",
+      "token_estimate": 5,
+      "type": "text"
+    },
+    {
+      "bboxes": [],
+      "content": "| N° | Désignation | Unité | Quantité |\n| --- | --- | --- | --- |\n| 1 | TABLE DE RADIOLOGIE NUMERIQUE | U | 1 |\n| 2 | RADIO MOBILE NUMERIQUE | U | 1 |\n| 3 | NEGATOSCOPE A 2 PLAGES | U | 15 |",
+      "file_name": "bpu.xlsx",
+      "heading_path": [
+        "BPU Lot 1"
+      ],
+      "id": "job_1:4:0000",
+      "index": 0,
+      "page_end": 1,
+      "page_labels": [
+        "BPU Lot 1"
+      ],
+      "page_start": 1,
+      "path": "AO/bpu.xlsx",
+      "token_estimate": 48,
+      "type": "table"
+    }
+  ],
+  "document": {
+    "filename": "AO.zip",
+    "kind": "zip",
+    "parser": "<parser>",
+    "total_pages": 4
+  },
+  "files": [
+    {
+      "error": null,
+      "file_name": "a.pdf",
+      "kind": "pdf",
+      "markdown": "# A\n\nA page 1 body\n\n# A\n\nA page 2 body",
+      "pages": [
+        {
+          "label": "1",
+          "page": 1,
+          "text": "# A\n\nA page 1 body"
+        },
+        {
+          "label": "2",
+          "page": 2,
+          "text": "# A\n\nA page 2 body"
+        }
+      ],
+      "path": "AO/a.pdf",
+      "status": "parsed",
+      "total_pages": 2,
+      "warnings": []
+    },
+    {
+      "error": null,
+      "file_name": "b.pdf",
+      "kind": "pdf",
+      "markdown": "# B\n\nB page 1 body",
+      "pages": [
+        {
+          "label": "1",
+          "page": 1,
+          "text": "# B\n\nB page 1 body"
+        }
+      ],
+      "path": "AO/sub/b.pdf",
+      "status": "parsed",
+      "total_pages": 1,
+      "warnings": []
+    },
+    {
+      "error": {
+        "code": "corrupt",
+        "message": "the file could not be read as a PDF: PDF error: invalid PDF format"
+      },
+      "file_name": "bad.pdf",
+      "kind": "pdf",
+      "markdown": "",
+      "pages": [],
+      "path": "AO/bad.pdf",
+      "status": "failed",
+      "total_pages": 0,
+      "warnings": []
+    },
+    {
+      "error": {
+        "code": "unsupported_type",
+        "message": "unsupported type"
+      },
+      "file_name": "notes.txt",
+      "kind": "unsupported",
+      "markdown": "",
+      "pages": [],
+      "path": "AO/notes.txt",
+      "status": "skipped",
+      "total_pages": 0,
+      "warnings": []
+    },
+    {
+      "error": null,
+      "file_name": "bpu.xlsx",
+      "kind": "xlsx",
+      "markdown": "## BPU Lot 1\n\n| N° | Désignation | Unité | Quantité |\n| --- | --- | --- | --- |\n| 1 | TABLE DE RADIOLOGIE NUMERIQUE | U | 1 |\n| 2 | RADIO MOBILE NUMERIQUE | U | 1 |\n| 3 | NEGATOSCOPE A 2 PLAGES | U | 15 |",
+      "pages": [
+        {
+          "label": "BPU Lot 1",
+          "page": 1,
+          "text": "## BPU Lot 1\n\n| N° | Désignation | Unité | Quantité |\n| --- | --- | --- | --- |\n| 1 | TABLE DE RADIOLOGIE NUMERIQUE | U | 1 |\n| 2 | RADIO MOBILE NUMERIQUE | U | 1 |\n| 3 | NEGATOSCOPE A 2 PLAGES | U | 15 |"
+        }
+      ],
+      "path": "AO/bpu.xlsx",
+      "status": "parsed",
+      "total_pages": 1,
+      "warnings": []
+    },
+    {
+      "error": {
+        "code": "too_large",
+        "message": "ZIP nested too deep"
+      },
+      "file_name": "level1.zip",
+      "kind": "zip",
+      "markdown": "",
+      "pages": [],
+      "path": "AO/nested.zip/level3.zip/level2.zip/level1.zip",
+      "status": "skipped",
+      "total_pages": 0,
+      "warnings": []
+    }
+  ],
+  "job_id": "job_1",
+  "markdown": "# a.pdf\n\n# A\n\nA page 1 body\n\n# A\n\nA page 2 body\n\n# b.pdf\n\n# B\n\nB page 1 body\n\n# bpu.xlsx\n\n## BPU Lot 1\n\n| N° | Désignation | Unité | Quantité |\n| --- | --- | --- | --- |\n| 1 | TABLE DE RADIOLOGIE NUMERIQUE | U | 1 |\n| 2 | RADIO MOBILE NUMERIQUE | U | 1 |\n| 3 | NEGATOSCOPE A 2 PLAGES | U | 15 |",
+  "metadata": {},
+  "schema": "2",
+  "stats": {
+    "chunks": 3,
+    "files": 6,
+    "parsed": 3
+  },
+  "warnings": [
+    {
+      "file": "bad.pdf",
+      "message": "bad.pdf not read (corrupt: the file could not be read as a PDF: PDF error: invalid PDF format)",
+      "page": null
+    },
+    {
+      "file": "notes.txt",
+      "message": "notes.txt not read (unsupported_type: unsupported type)",
+      "page": null
+    },
+    {
+      "file": "level1.zip",
+      "message": "level1.zip not read (too_large: ZIP nested too deep)",
+      "page": null
+    }
+  ]
+}

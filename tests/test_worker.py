@@ -217,3 +217,33 @@ def test_cleanup_failure_still_notifies():
     notified = run(s, FakeParser(good_result()))
     assert s.get_job("job_1").status == "succeeded"
     assert notified == ["job_1"]
+
+
+def test_parse_job_stores_parse_result(store):
+    store.update_job("job_1", kind="txt", filename="a.txt", output="both")
+    store.pdfs["job_1"] = b"hello parse world"
+    notified = run(store, FakeParser())
+    job = store.get_job("job_1")
+    assert job.status == "succeeded"
+    res = store.read_result("job_1")
+    assert res["schema"] == "parse-1"
+    assert "hello parse world" in res["markdown"]
+    assert res["document"] == {"filename": "a.txt", "kind": "txt", "files": 1, "pages": 1}
+    assert job.total_pages == 1
+    assert res["chunks"][0]["id"] == "job_1:0:0000"
+    assert notified == ["job_1"]
+
+
+def test_markdown_only_skips_chunking(store, monkeypatch):
+    from doc_intel import dossier
+
+    def boom(*a, **k):
+        raise AssertionError("chunks_for called")
+
+    monkeypatch.setattr(dossier, "chunks_for", boom)
+    store.update_job("job_1", kind="txt", filename="a.txt", output="markdown", webhook_url="")
+    store.pdfs["job_1"] = b"hello"
+    run(store, FakeParser())
+    res = store.read_result("job_1")
+    assert "chunks" not in res and "hello" in res["markdown"]
+    assert res["stats"]["chunks"] == 0

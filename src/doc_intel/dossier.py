@@ -14,7 +14,7 @@ from .chunker import Chunk, chunk_pages
 from .config import Settings
 from .emails import email_pages, read_email
 from .excel import parse_workbook
-from .formats import TEXT_KINDS, lo_convert, text_pages, to_png
+from .formats import MAX_MARKDOWN_BYTES, TEXT_KINDS, detect_any, lo_convert, text_pages, to_png
 from .models import Job, JobError
 from .tokens import get_token_counter
 
@@ -68,7 +68,16 @@ def parse_any(entry: Entry, parser):
     return parser.parse(entry.data)
 
 
-def check_parsed(parsed, settings: Settings, what: str = "the file") -> None:
+def check_parsed(parsed, settings: Settings, what: str = "the file", kind: str = "pdf") -> None:
+    if kind in TEXT_KINDS:  # no page limit; the Markdown size is capped instead
+        if not any(p.text.strip() for p in parsed.pages):
+            raise JobFailure("no_text", f"{what} has no text")
+        if len(parsed.text.encode()) > MAX_MARKDOWN_BYTES:
+            raise JobFailure(
+                "too_large",
+                f"{what} is over {MAX_MARKDOWN_BYTES // (1024 * 1024)} MB as Markdown",
+            )
+        return
     if parsed.total_pages > settings.max_pages:
         raise JobFailure(
             "too_many_pages",
@@ -118,7 +127,7 @@ class FileResult:
         }
 
 
-def parse_entry(entry: Entry, parser, settings: Settings) -> FileResult:
+def parse_entry(entry: Entry, parser, settings: Settings, *, chunks: bool = True) -> FileResult:
     from .worker import classify_error  # late import: worker imports this module
 
     base = dict(file_name=entry.file_name, path=entry.path, kind=entry.kind)
@@ -127,8 +136,8 @@ def parse_entry(entry: Entry, parser, settings: Settings) -> FileResult:
         return FileResult(**base, status="skipped", error=error)
     try:
         parsed = parse_any(entry, parser)
-        check_parsed(parsed, settings, entry.file_name)
-        chunks = chunks_for(parsed, settings)
+        check_parsed(parsed, settings, entry.file_name, entry.kind)
+        made = chunks_for(parsed, settings) if chunks else []
     except Exception as exc:
         failure = exc if isinstance(exc, JobFailure) else classify_error(exc)
         code = _FILE_CODES.get(failure.code, failure.code)
@@ -146,13 +155,18 @@ def parse_entry(entry: Entry, parser, settings: Settings) -> FileResult:
         total_pages=parsed.total_pages,
         pages=pages,
         markdown=parsed.text,
-        chunks=chunks,
+        chunks=made,
         warnings=warnings,
     )
 
 
-def process_dossier(job: Job, data: bytes, parser, settings: Settings) -> tuple[dict, int]:
-    """Expand and parse a ZIP dossier; returns (result dict without stats.duration_ms, pages)."""
+def parse_files(
+    job: Job, data: bytes, parser, settings: Settings, *, full: bool, chunks: bool = True
+) -> list[FileResult]:
+    """Expand and parse an upload (a ZIP, an email or one file); raises JobFailure.
+
+    `full` accepts every parse-job kind (text, emails, presentations...), not only /v1/jobs ones.
+    """
     limits = Limits(
         max_files=settings.max_zip_files,
         max_total_bytes=settings.max_unzipped_mb * 1024 * 1024,
@@ -160,7 +174,11 @@ def process_dossier(job: Job, data: bytes, parser, settings: Settings) -> tuple[
         max_ratio=settings.zip_max_ratio,
     )
     try:
-        entries = expand(data, job.filename, limits)
+        entries = (
+            expand(data, job.filename, limits, detect=detect_any)
+            if full
+            else expand(data, job.filename, limits)
+        )
     except ArchiveRejected as exc:
         raise JobFailure(exc.code, exc.message) from None
     deadline = time.monotonic() + settings.dossier_timeout_s
@@ -169,21 +187,29 @@ def process_dossier(job: Job, data: bytes, parser, settings: Settings) -> tuple[
         if entry.status == "ok" and time.monotonic() > deadline:
             error = JobError(code="timeout", message="the dossier time limit was reached")
             return FileResult(entry.file_name, entry.path, entry.kind, "failed", error)
-        return parse_entry(entry, parser, settings)
+        return parse_entry(entry, parser, settings, chunks=chunks)
 
     with ThreadPoolExecutor(max_workers=max(1, settings.dossier_parallel_files)) as pool:
         files = list(pool.map(work, entries))
 
     parsed = [f for f in files if f.status == "parsed"]
-    total_pages = sum(f.total_pages for f in parsed)
-    if total_pages > settings.max_dossier_pages:
+    counted = sum(f.total_pages for f in parsed if f.kind not in TEXT_KINDS)
+    if counted > settings.max_dossier_pages:
         raise JobFailure(
             "too_many_pages",
-            f"the dossier has {total_pages} pages; the limit is {settings.max_dossier_pages}",
+            f"the dossier has {counted} pages; the limit is {settings.max_dossier_pages}",
         )
     if not parsed:
         lines = [f"{f.file_name}: {f.status} ({f.error.code if f.error else '-'})" for f in files]
         raise JobFailure("no_readable_files", "no file could be read: " + "; ".join(lines))
+    return files
+
+
+def process_dossier(job: Job, data: bytes, parser, settings: Settings) -> tuple[dict, int]:
+    """Expand and parse a ZIP dossier; returns (result dict without stats.duration_ms, pages)."""
+    files = parse_files(job, data, parser, settings, full=False)
+    parsed = [f for f in files if f.status == "parsed"]
+    total_pages = sum(f.total_pages for f in parsed)
 
     chunks, warnings = [], []
     for index, f in enumerate(files):

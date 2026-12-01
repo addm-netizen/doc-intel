@@ -28,7 +28,7 @@ def _zip(members: dict[str, bytes]) -> bytes:
 
 def test_detect_any_keeps_legacy_kinds():
     for path in FIXTURES.iterdir():
-        if path.suffix in {".pptx", ".ppt", ".odp", ".ods", ".rtf", ".webp"}:
+        if path.suffix in {".pptx", ".ppt", ".odp", ".ods", ".rtf", ".webp", ".json"}:
             continue  # kinds added after the legacy detector
         data = path.read_bytes()
         assert detect_any(data, path.name) == detect_kind(data, path.name), path.name
