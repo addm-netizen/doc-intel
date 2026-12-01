@@ -20,6 +20,7 @@ dependencies = [
   "markdownify",
   "beautifulsoup4",
   "charset-normalizer",
+  "extract-msg",
 ]
 
 [project.optional-dependencies]
