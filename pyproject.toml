@@ -17,6 +17,8 @@ dependencies = [
   "pydantic>=2",
   "openpyxl",
   "xlrd",
+  "markdownify",
+  "charset-normalizer",
 ]
 
 [project.optional-dependencies]

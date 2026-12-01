@@ -1,0 +1,306 @@
+"""Detection of every accepted file kind, and native readers for the text formats.
+
+Text formats (CSV, TSV, TXT, MD, HTML, JSON, XML) never go through OCR: they are decoded,
+turned into Markdown and cut into pages at line ends so they chunk like any other document.
+"""
+
+import csv
+import io
+import json
+import re
+import zipfile
+from xml.dom import minidom
+
+from bs4 import BeautifulSoup
+from charset_normalizer import from_bytes
+from liteparse import LayoutBlock, LayoutCell, ParsedPage
+from markdownify import markdownify
+
+from .archive import KINDS, detect_kind
+from .chunker import render_table
+
+FULL_KINDS: tuple[str, ...] = KINDS + (
+    "pptx",
+    "ppt",
+    "odp",
+    "ods",
+    "rtf",
+    "csv",
+    "tsv",
+    "txt",
+    "md",
+    "html",
+    "json",
+    "xml",
+    "eml",
+    "msg",
+)
+TEXT_KINDS = frozenset({"csv", "tsv", "txt", "md", "html", "json", "xml", "eml", "msg"})
+PAGE_CHARS = 4000
+CSV_ROWS_PER_PAGE = 200
+MAX_MARKDOWN_BYTES = 20 * 1024 * 1024
+
+_OLE2 = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_EXTENSION_KINDS = {
+    ".csv": "csv",
+    ".tsv": "tsv",
+    ".txt": "txt",
+    ".md": "md",
+    ".markdown": "md",
+    ".html": "html",
+    ".htm": "html",
+    ".json": "json",
+    ".xml": "xml",
+    ".eml": "eml",
+}
+_LEGACY_CHARSETS = ["cp1252", "cp1250", "cp1251", "iso8859_15", "utf_16", "utf_16_le"]
+_FENCE = re.compile(r"^```(\S*)\s*$")
+_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+
+
+def decode_text(data: bytes) -> str:
+    """Decode bytes of unknown encoding (UTF-8/16, Windows-1252, Windows-1256, ...)."""
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data[3:].decode("utf-8", errors="replace")
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    return _decode_legacy(data)
+
+
+def _arabic_share(text: str) -> float:
+    letters = [c for c in text if ord(c) > 127]
+    return sum("\u0600" <= c <= "\u06ff" for c in letters) / len(letters) if letters else 0.0
+
+
+def _decode_legacy(data: bytes) -> str:
+    """Single-byte fallback: the detector is unreliable on short texts, so Arabic is tested
+    directly and the Windows code pages are the default."""
+    if _arabic_share(arabic := data.decode("cp1256", errors="replace")) > 0.5:
+        return arabic
+    if len(data) >= 64:
+        best = from_bytes(data, cp_isolation=_LEGACY_CHARSETS).best()
+        if best is not None:
+            return str(best)
+    return data.decode("cp1252", errors="replace")
+
+
+def _office_zip_kind(data: bytes) -> str | None:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            members = z.namelist()
+            if any(n.startswith("ppt/") for n in members):
+                return "pptx"
+            if "mimetype" in members:
+                mime = z.read("mimetype").strip()
+                if mime.endswith(b".presentation"):
+                    return "odp"
+                if mime.endswith(b".spreadsheet"):
+                    return "ods"
+    except (zipfile.BadZipFile, KeyError, RuntimeError):
+        return None
+    return None
+
+
+def _looks_like_text(data: bytes) -> bool:
+    head = data[:8192]
+    if b"\x00" in head and not head.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return False
+    try:
+        head.decode("utf-8")
+        return True
+    except UnicodeDecodeError as exc:
+        if exc.start >= len(head) - 4:  # a multi-byte char cut by the 8 KB window
+            return True
+    # Legacy single-byte text: accept only if a charset detector finds one.
+    return from_bytes(head).best() is not None
+
+
+def detect_any(data: bytes, name: str) -> str:
+    """Kind of a file, one of FULL_KINDS, or "unsupported". Refines archive.detect_kind."""
+    kind = detect_kind(data, name)
+    lower = name.lower()
+    if kind == "zip":
+        return _office_zip_kind(data) or "zip"
+    if kind != "unsupported":
+        return kind
+    if data.startswith(b"PK\x03\x04"):
+        return _office_zip_kind(data) or "unsupported"
+    if data.startswith(b"{\\rtf"):
+        return "rtf"
+    if (data.startswith(b"RIFF") and data[8:12] == b"WEBP") or data.startswith(
+        (b"BM", b"GIF87a", b"GIF89a")
+    ):
+        return "image"
+    if data.startswith(_OLE2):
+        if lower.endswith(".ppt"):
+            return "ppt"
+        if lower.endswith(".msg"):
+            return "msg"
+        return "unsupported"
+    for ext, ext_kind in _EXTENSION_KINDS.items():
+        if lower.endswith(ext):
+            return ext_kind
+    return "txt" if _looks_like_text(data) else "unsupported"
+
+
+def html_to_markdown(html: str) -> str:
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup(["script", "style"]):
+        tag.decompose()
+    md = markdownify(str(soup), heading_style="ATX")
+    return re.sub(r"\n{3,}", "\n\n", md).strip()
+
+
+def _blocks(markdown: str) -> list[LayoutBlock]:
+    blocks: list[LayoutBlock] = []
+    paragraph: list[str] = []
+
+    def flush() -> None:
+        if paragraph:
+            blocks.append(LayoutBlock(kind="text", text="\n".join(paragraph).strip()))
+            paragraph.clear()
+
+    lines = markdown.split("\n")
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        fence = _FENCE.match(line)
+        if fence:
+            flush()
+            body: list[str] = []
+            i += 1
+            while i < len(lines) and not _FENCE.match(lines[i]):
+                body.append(lines[i])
+                i += 1
+            blocks.append(
+                LayoutBlock(
+                    kind="code", lang=fence.group(1) or None, lines=body, text="\n".join(body)
+                )
+            )
+        elif m := _HEADING.match(line):
+            flush()
+            blocks.append(LayoutBlock(kind="heading", text=m.group(2), level=len(m.group(1))))
+        elif not line.strip():
+            flush()
+        else:
+            paragraph.append(line)
+        i += 1
+    flush()
+    return blocks
+
+
+def _split_pages(markdown: str, page_chars: int) -> list[str]:
+    """Cut at line ends; a code fence cut in two is closed and reopened."""
+    pages: list[str] = []
+    current: list[str] = []
+    size = 0
+    fence: str | None = None  # opening fence line while inside a code block
+
+    def close_page() -> None:
+        nonlocal current, size
+        if fence:
+            current.append("```")
+        pages.append("\n".join(current).strip("\n"))
+        current = [fence] if fence else []
+        size = len(fence) + 1 if fence else 0
+
+    for line in markdown.split("\n"):
+        pieces = [line[i : i + page_chars] for i in range(0, len(line), page_chars)] or [""]
+        for piece in pieces:
+            if current and size + len(piece) + 1 > page_chars:
+                close_page()
+            current.append(piece)
+            size += len(piece) + 1
+            if _FENCE.match(piece):
+                fence = None if fence else piece
+    if "".join(current).strip():
+        pages.append("\n".join(current).strip("\n"))
+    return [p for p in pages if p.strip() and not _FENCE.fullmatch(p.strip())]
+
+
+def _page(number: int, markdown: str, blocks: list[LayoutBlock]) -> ParsedPage:
+    return ParsedPage(
+        page_num=number,
+        width=0,
+        height=0,
+        text=markdown,
+        markdown=markdown,
+        page_label=str(number),
+        blocks=blocks,
+    )
+
+
+def markdown_pages(markdown: str, page_chars: int = PAGE_CHARS) -> list[ParsedPage]:
+    if not markdown.strip():
+        return []
+    return [_page(n, md, _blocks(md)) for n, md in enumerate(_split_pages(markdown, page_chars), 1)]
+
+
+def _delimiter(sample: str, default: str) -> str:
+    try:
+        return csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
+    except csv.Error:
+        return default
+
+
+def _csv_pages(text: str, default_delimiter: str) -> list[ParsedPage]:
+    delimiter = _delimiter(text[:8192], default_delimiter)
+    csv.field_size_limit(MAX_MARKDOWN_BYTES)
+    rows = [
+        [" ".join(cell.split()) for cell in row]
+        for row in csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
+    ]
+    rows = [r for r in rows if any(r)]
+    if not rows:
+        return []
+    width = max(len(r) for r in rows)
+    rows = [r + [""] * (width - len(r)) for r in rows]
+    header, body = rows[0], rows[1:]
+    pages: list[ParsedPage] = []
+    for start in range(0, max(len(body), 1), CSV_ROWS_PER_PAGE):
+        chunk = [header, *body[start : start + CSV_ROWS_PER_PAGE]]
+        cells = [[LayoutCell(text=v) for v in row] for row in chunk]
+        pages.append(
+            _page(
+                len(pages) + 1,
+                render_table(None, cells),
+                [LayoutBlock(kind="merged_table", rows=cells)],
+            )
+        )
+    return pages
+
+
+def _pretty_json(text: str) -> str:
+    try:
+        return json.dumps(json.loads(text), ensure_ascii=False, indent=2)
+    except ValueError:
+        return text
+
+
+def _pretty_xml(text: str) -> str:
+    try:
+        pretty = minidom.parseString(text.encode("utf-8")).toprettyxml(indent="  ")
+    except Exception:  # noqa: BLE001 - any parse failure keeps the original text
+        return text
+    return "\n".join(line for line in pretty.split("\n") if line.strip())
+
+
+def text_pages(data: bytes, kind: str) -> list[ParsedPage]:
+    """Pages for csv, tsv, txt, md, html, json and xml files."""
+    text = decode_text(data)
+    if kind in ("csv", "tsv"):
+        return _csv_pages(text, "\t" if kind == "tsv" else ",")
+    if kind == "html":
+        text = html_to_markdown(text)
+    elif kind in ("json", "xml"):
+        if not text.strip():
+            return []
+        body = _pretty_json(text) if kind == "json" else _pretty_xml(text)
+        text = f"```{kind}\n{body.strip()}\n```"
+    elif kind not in ("txt", "md"):
+        raise ValueError(f"not a text kind: {kind}")
+    return markdown_pages(text)
