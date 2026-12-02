@@ -90,7 +90,7 @@ def process_job(
 ) -> None:
     job = store.get_job(job_id)
     if job is None or job.is_terminal:
-        return  # unknown, or already finished (e.g. failed by the sweeper)
+        return  # unknown, or already finished (e.g. failed as stuck)
     started = clock()
     if not store.transition(job_id, "processing", started_at=started):
         return
@@ -140,7 +140,7 @@ def process_job(
     if job.webhook_url:
         try:
             notify(job_id)  # first: the webhook matters more than cleanup
-        except Exception:  # the sweeper re-drives webhooks that never started
+        except Exception:  # sweep_stuck (after uploads, daily) re-drives webhooks never started
             log.exception("could not start webhook for %s", job_id)
     try:
         store.delete_pdf(job_id)

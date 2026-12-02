@@ -1,4 +1,7 @@
-"""Modal app: web API, CPU worker, webhook sender, scheduled housekeeping.
+"""Modal app: web API, CPU worker, webhook sender, daily housekeeping.
+
+Nothing runs on a short schedule: with no requests, no container starts (only the
+daily janitor). Stuck jobs are failed on poll, after uploads, and by the janitor.
 
 Deploy:  modal deploy -m doc_intel.app
 Secrets: modal secret create doc-intel-secrets API_KEYS=... WEBHOOK_SECRET=...
@@ -92,6 +95,7 @@ def web():
         store=_store(),
         settings=load_settings(),
         spawn_job=lambda job_id: Worker().run.spawn(job_id),
+        notify=lambda job_id: send_webhook.spawn(job_id),
     )
 
 
@@ -138,21 +142,13 @@ def send_webhook(job_id: str) -> None:
         deliver(job_id, _store(), s.webhook_secret, _base_url(s), client=client)
 
 
-@app.function(**common, cpu=0.25, schedule=modal.Period(minutes=5), timeout=300)
-def sweeper() -> None:
-    from doc_intel.maintenance import sweep_stuck
-    from doc_intel.models import utcnow
-
-    _logging()
-    sweep_stuck(_store(), load_settings(), lambda jid: send_webhook.spawn(jid), utcnow())
-
-
 @app.function(**common, cpu=0.25, schedule=modal.Cron("17 3 * * *"), timeout=900)
 def janitor() -> None:
-    from doc_intel.maintenance import purge_expired, purge_orphan_files
+    from doc_intel.maintenance import purge_expired, purge_orphan_files, sweep_stuck
     from doc_intel.models import utcnow
 
     _logging()
     store, s, now = _store(), load_settings(), utcnow()
+    sweep_stuck(store, s, lambda jid: send_webhook.spawn(jid), now)  # backstop for idle days
     purge_expired(store, s, now)
     purge_orphan_files(store, s, now)

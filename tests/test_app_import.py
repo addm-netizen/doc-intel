@@ -5,8 +5,9 @@ def test_app_defines_functions():
     from doc_intel import app as m
 
     assert m.app.name == "doc-intel"
-    for name in ("web", "send_webhook", "sweeper", "janitor"):
+    for name in ("web", "send_webhook", "janitor"):
         assert isinstance(getattr(m, name), modal.Function), name
+    assert not hasattr(m, "sweeper")  # no short schedule: idle starts no containers
     assert isinstance(m.Worker, modal.Cls)
 
 

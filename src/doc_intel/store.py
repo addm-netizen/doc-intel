@@ -60,7 +60,7 @@ class _RecordStore:
         """Move a job to ``to`` unless it is already terminal.
 
         Read-check-write, not atomic. The only racing writers are the worker and
-        the stuck-job sweeper, and both go through this guard, so whichever makes
+        the stuck-job check, and both go through this guard, so whichever makes
         the job terminal first wins and the other becomes a no-op.
         """
         job = self._load(job_id)

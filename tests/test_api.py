@@ -1,11 +1,12 @@
 import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
 from doc_intel.api import create_app
 from doc_intel.config import Settings
-from doc_intel.models import JobError
+from doc_intel.models import Job, JobError
 from doc_intel.store import InMemoryStore
 
 KEY = "k-test"
@@ -250,3 +251,42 @@ def test_accepts_dossier_types(env, make, name, kind):
     )
     assert r.status_code == 202, r.text
     assert store.get_job(r.json()["job_id"]).kind == kind
+
+
+T0 = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+
+
+def stuck_env(now):
+    store, notified = InMemoryStore(), []
+    settings = Settings(api_keys=frozenset({KEY}), stuck_after_min=20)
+    app = create_app(
+        store=store,
+        settings=settings,
+        spawn_job=lambda _j: None,
+        notify=notified.append,
+        clock=lambda: now,
+    )
+    store.create_job(
+        Job(job_id="job_s", status="queued", filename="a.pdf", size_bytes=1, created_at=T0),
+        b"%PDF",
+    )
+    return TestClient(app), store, notified
+
+
+def test_read_fails_stuck_job():
+    client, _, notified = stuck_env(T0 + timedelta(minutes=21))
+    body = client.get("/v1/jobs/job_s", headers=AUTH).json()
+    assert body["status"] == "failed" and body["error"]["code"] == "internal_timeout"
+    assert notified == ["job_s"]
+
+
+def test_read_leaves_fresh_job():
+    client, _, notified = stuck_env(T0 + timedelta(minutes=5))
+    assert client.get("/v1/jobs/job_s", headers=AUTH).json()["status"] == "queued"
+    assert notified == []
+
+
+def test_upload_sweeps_stuck_jobs():
+    client, store, notified = stuck_env(T0 + timedelta(minutes=21))
+    assert post_job(client).status_code == 202
+    assert store.get_job("job_s").status == "failed" and notified == ["job_s"]

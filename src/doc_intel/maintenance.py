@@ -1,4 +1,4 @@
-"""Scheduled housekeeping: fail stuck jobs, purge expired ones (spec §7.3)."""
+"""Housekeeping: fail stuck jobs (on poll, after uploads, daily), purge expired ones."""
 
 import json
 import logging
@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from .config import Settings
-from .models import JobError
+from .models import Job, JobError
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -22,12 +22,34 @@ def _try(action: Callable[[], object], what: str, job_id: str) -> None:
         log.exception("%s failed for %s", what, job_id)
 
 
+def fail_if_stuck(
+    job: Job, store: Store, settings: Settings, notify: Callable[[str], None], now: datetime
+) -> bool:
+    """Fail a queued (since created) or processing (since started) job older than
+    STUCK_AFTER_MIN; True if this call failed it. Runs on poll, after uploads and daily:
+    there is no periodic sweeper, so an idle deployment starts no containers."""
+    if job.is_terminal:
+        return False
+    since = job.started_at if job.status == "processing" and job.started_at else job.created_at
+    if now - since <= timedelta(minutes=settings.stuck_after_min):
+        return False
+    error = JobError(
+        code="internal_timeout",
+        message=f"the job did not finish within {settings.stuck_after_min} minutes",
+    )
+    if not store.transition(job.job_id, "failed", error=error, finished_at=now):
+        return False
+    log.warning(json.dumps({"event": "job_swept", "job_id": job.job_id}))
+    _try(lambda: notify(job.job_id), "webhook", job.job_id)
+    _try(lambda: store.delete_pdf(job.job_id), "upload cleanup", job.job_id)
+    return True
+
+
 def sweep_stuck(
     store: Store, settings: Settings, notify: Callable[[str], None], now: datetime
 ) -> list[str]:
     """Fail jobs queued (since created) or processing (since started) for too long,
     and re-send webhooks for finished jobs whose webhook never started."""
-    limit = timedelta(minutes=settings.stuck_after_min)
     swept: list[str] = []
     for job in store.list_jobs():
         if job.is_terminal:
@@ -37,18 +59,8 @@ def sweep_stuck(
                 log.warning(json.dumps({"event": "webhook_redrive", "job_id": job.job_id}))
                 _try(lambda jid=job.job_id: notify(jid), "webhook re-drive", job.job_id)
             continue
-        since = job.started_at if job.status == "processing" and job.started_at else job.created_at
-        if now - since <= limit:
-            continue
-        error = JobError(
-            code="internal_timeout",
-            message=f"the job did not finish within {settings.stuck_after_min} minutes",
-        )
-        if store.transition(job.job_id, "failed", error=error, finished_at=now):
+        if fail_if_stuck(job, store, settings, notify, now):
             swept.append(job.job_id)
-            log.warning(json.dumps({"event": "job_swept", "job_id": job.job_id}))
-            _try(lambda jid=job.job_id: notify(jid), "webhook", job.job_id)
-            _try(lambda jid=job.job_id: store.delete_pdf(jid), "upload cleanup", job.job_id)
     return swept
 
 
