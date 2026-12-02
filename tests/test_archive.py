@@ -202,16 +202,19 @@ def test_default_detect_is_unchanged():
     ]
 
 
+PPTX_PARTS = {"ppt/presentation.xml": b"<p/>", "ppt/slides/s1.xml": b"<a/>"}
+
+
 def test_legacy_expand_still_skips_new_kinds():
-    data = make_zip({"notes.txt": b"hello", "deck.pptx": make_zip({"ppt/slides/s1.xml": b"<a/>"})})
+    data = make_zip({"notes.txt": b"hello", "deck.pptx": make_zip(PPTX_PARTS)})
     got = {e.path: e for e in expand(data, "d.zip", Limits())}
     assert got["notes.txt"].status == "skipped"
     assert got["notes.txt"].error_code == "unsupported_type"
-    assert got["deck.pptx/ppt/slides/s1.xml"].status == "skipped"  # expanded as a ZIP
+    assert got["deck.pptx/ppt/presentation.xml"].status == "skipped"  # expanded as a ZIP
 
 
 def test_full_detect_reads_new_kinds():
-    data = make_zip({"notes.txt": b"hello", "deck.pptx": make_zip({"ppt/slides/s1.xml": b"<a/>"})})
+    data = make_zip({"notes.txt": b"hello", "deck.pptx": make_zip(PPTX_PARTS)})
     got = by_path(expand(data, "d.zip", Limits(), detect_any))
     assert got["notes.txt"].kind == "txt"
     assert got["deck.pptx"].kind == "pptx"
