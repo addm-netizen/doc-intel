@@ -2,7 +2,8 @@
 
 Uploads a PDF, waits for the job, checks the result has a table chunk and that the
 webhook was delivered (to the service's own /healthz), then uploads a ZIP dossier and
-checks its multi-file result. Both jobs are deleted afterwards.
+checks its multi-file result, then posts the ZIP to /v1/parse and checks the parse-1
+result. All jobs are deleted afterwards.
 
 Run:  DOC_INTEL_API_KEY=... python scripts/smoke_test.py [--base-url URL] [--pdf PATH]
 Without --base-url the URL is looked up from the deployed Modal app (needs a Modal token).
@@ -103,7 +104,46 @@ def smoke(
         summary["dossier"] = _smoke_dossier(
             client, base_url, auth, zip_bytes, timeout_s=timeout_s, poll_s=poll_s, sleep=sleep
         )
+        summary["parse"] = _smoke_parse(
+            client, base_url, auth, zip_bytes, timeout_s=timeout_s, poll_s=poll_s, sleep=sleep
+        )
     return summary
+
+
+def _smoke_parse(client, base_url, auth, zip_bytes, *, timeout_s, poll_s, sleep) -> dict:
+    """POST a ZIP to /v1/parse (output=both) and check the parse-1 result."""
+    response = client.post(
+        f"{base_url}/v1/parse",
+        files={"file": ("dossier.zip", zip_bytes, "application/zip")},
+        data={"output": "both", "wait": "110"},
+        headers=auth,
+    )
+    polled = False
+    job_id = None
+    try:
+        if response.status_code == 202:
+            job_id = response.json()["job_id"]
+            polled = True
+            waited = 0.0
+            while response.status_code == 202:
+                if waited >= timeout_s:
+                    raise SmokeFailure(f"parse {job_id} still running after {timeout_s}s")
+                sleep(poll_s)
+                waited += poll_s
+                response = client.get(f"{base_url}/v1/parse/{job_id}", headers=auth)
+        result = _check(response, 200, "parse")
+        job_id = result.get("job_id", job_id)
+        chunks = result.get("chunks") or []
+        markdown = result.get("markdown") or ""
+        if result.get("schema") != "parse-1" or not chunks or "<!-- page " not in markdown:
+            raise SmokeFailure(
+                f"parse result incomplete: schema={result.get('schema')} chunks={len(chunks)} "
+                f"markdown has page markers={'<!-- page ' in markdown}"
+            )
+        return {"job_id": job_id, "chunks": len(chunks), "polled": polled}
+    finally:
+        if job_id:
+            client.delete(f"{base_url}/v1/jobs/{job_id}", headers=auth)
 
 
 def _smoke_dossier(client, base_url, auth, zip_bytes, *, timeout_s, poll_s, sleep) -> dict:
@@ -167,7 +207,7 @@ def main() -> int:
         return 2
     base = (args.base_url or _modal_web_url()).rstrip("/")
     print(f"smoke test against {base}")
-    with httpx.Client(timeout=60) as client:
+    with httpx.Client(timeout=130) as client:
         try:
             summary = smoke(
                 client, base, key, args.pdf.read_bytes(), zip_bytes=args.zip.read_bytes()

@@ -1,3 +1,5 @@
+> Superseded on 2026-12-01 by 2026-12-01-doc-intel-parser-design.md: the pipeline was dropped; doc-intel is now a parse-only service.
+
 # AO analysis pipeline v2 (doc-intel + tatifar n8n) — design
 
 Date: 2026-11-30

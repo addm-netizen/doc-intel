@@ -2,6 +2,7 @@
 
 import hmac
 import json
+import time
 from collections.abc import Callable
 from datetime import timedelta
 from urllib.parse import urlsplit
@@ -11,11 +12,16 @@ from fastapi.responses import JSONResponse, Response
 
 from .archive import detect_kind
 from .config import Settings
-from .models import Job, new_job_id, utcnow
+from .formats import detect_any
+from .models import Job, Output, WebhookState, new_job_id, utcnow
 from .store import Store
 
 IDEMPOTENCY_WINDOW = timedelta(hours=24)
 ACCEPTED_TYPES = "pdf, zip, xlsx, xls, docx, doc, odt, png, jpg, jpeg, tif, tiff"
+ACCEPTED_PARSE_TYPES = (
+    "pdf, zip, docx, doc, odt, rtf, xlsx, xls, ods, pptx, ppt, odp, csv, tsv, txt, md, html, "
+    "json, xml, eml, msg, png, jpg, jpeg, tif, tiff, webp, bmp, gif"
+)
 MAX_METADATA_BYTES = 4096
 _READ_CHUNK = 1024 * 1024
 
@@ -56,12 +62,34 @@ def _read_limited(upload: UploadFile, limit: int) -> bytes:
     return bytes(data)
 
 
+def wait_for_job(
+    store: Store,
+    job_id: str,
+    timeout_s: float,
+    *,
+    sleep=time.sleep,
+    clock=time.monotonic,
+    interval_s: float = 0.5,
+) -> Job:
+    """Poll until the job is terminal or the time is up; return the latest job."""
+    deadline = clock() + timeout_s
+    while True:
+        job = store.get_job(job_id)
+        if job is None:
+            raise HTTPException(404, "job not found")
+        if job.is_terminal or clock() >= deadline:
+            return job
+        sleep(interval_s)
+
+
 def create_app(
     *,
     store: Store,
     settings: Settings,
     spawn_job: Callable[[str], None],
     clock=utcnow,
+    sleep=time.sleep,
+    monotonic=time.monotonic,
 ) -> FastAPI:
     app = FastAPI(title="doc-intel", version="0.1.0")
     max_bytes = settings.max_file_mb * 1024 * 1024
@@ -100,13 +128,14 @@ def create_app(
     ):
         if file is None:
             raise HTTPException(422, "file is required")
-        if not webhook_url:
-            raise HTTPException(422, "webhook_url is required")
-        _check_webhook(webhook_url, settings.webhook_host_allowlist)
+        if webhook_url:
+            _check_webhook(webhook_url, settings.webhook_host_allowlist)
         meta = _parse_metadata(metadata)
         if idempotency_key:
             existing = store.find_by_idempotency_key(idempotency_key, IDEMPOTENCY_WINDOW)
             if existing is not None:
+                if existing.output is not None:  # a /v1/parse job; same rule as /v1/parse
+                    raise HTTPException(409, "idempotency key already used by another job type")
                 return _accepted(existing)
         data = _read_limited(file, max_bytes)
         kind = detect_kind(data, file.filename or "")
@@ -118,7 +147,8 @@ def create_app(
             filename=file.filename or "document",
             size_bytes=len(data),
             metadata=meta,
-            webhook_url=webhook_url,
+            webhook_url=webhook_url or "",
+            webhook=WebhookState(status="pending" if webhook_url else "none"),
             created_at=clock(),
             idempotency_key=idempotency_key or None,
             kind=kind,
@@ -146,6 +176,67 @@ def create_app(
         load(job_id)
         store.delete_job(job_id)
         return Response(status_code=204)
+
+    def parse_answer(job: Job):
+        if job.status == "succeeded":
+            result = store.read_result(job.job_id)
+            if result is None:
+                raise HTTPException(404, "result not found")
+            return JSONResponse(result)
+        if job.status == "failed":
+            err = job.error
+            detail = {
+                "code": err.code if err else "failed",
+                "message": err.message if err else "job failed",
+            }
+            raise HTTPException(422, detail=detail)
+        body = {"job_id": job.job_id, "status": job.status, "poll": f"/v1/parse/{job.job_id}"}
+        return JSONResponse(status_code=202, content=body)
+
+    @v1.post("/parse")
+    def parse(
+        file: UploadFile | None = File(default=None),
+        output: Output = Form(default="both"),
+        metadata: str | None = Form(default=None),
+        wait: int = Form(default=110, ge=0, le=120),
+        idempotency_key: str | None = Header(default=None),
+    ):
+        if file is None:
+            raise HTTPException(422, "file is required")
+        meta = _parse_metadata(metadata)
+        if idempotency_key:
+            existing = store.find_by_idempotency_key(idempotency_key, IDEMPOTENCY_WINDOW)
+            if existing is not None:
+                if existing.output is None:
+                    raise HTTPException(409, "idempotency key already used by another job type")
+                job = wait_for_job(store, existing.job_id, wait, sleep=sleep, clock=monotonic)
+                return parse_answer(job)
+        data = _read_limited(file, max_bytes)
+        kind = detect_any(data, file.filename or "")
+        if kind == "unsupported":
+            raise HTTPException(415, f"unsupported file type; accepted: {ACCEPTED_PARSE_TYPES}")
+        job = Job(
+            job_id=new_job_id(),
+            status="queued",
+            filename=file.filename or "document",
+            size_bytes=len(data),
+            metadata=meta,
+            webhook=WebhookState(status="none"),
+            created_at=clock(),
+            idempotency_key=idempotency_key or None,
+            kind=kind,
+            output=output,
+        )
+        store.create_job(job, data)
+        spawn_job(job.job_id)
+        return parse_answer(wait_for_job(store, job.job_id, wait, sleep=sleep, clock=monotonic))
+
+    @v1.get("/parse/{job_id}")
+    def get_parse(job_id: str):
+        job = load(job_id)
+        if job.output is None:
+            raise HTTPException(404, "job not found")
+        return parse_answer(job)
 
     app.include_router(v1)
     return app

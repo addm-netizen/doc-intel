@@ -1,11 +1,13 @@
 """ZIP dossier processing through process_job, with a fake parser."""
 
 import io
+import json
 import re
 import threading
 import time
 import zipfile
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import openpyxl
 import pytest
@@ -95,7 +97,7 @@ def xlsx() -> bytes:
     return buf.getvalue()
 
 
-def run(data: bytes, parser, *, kind="zip", filename="AO.zip", **settings_kw):
+def run(data: bytes, parser, *, kind="zip", filename="AO.zip", output=None, **settings_kw):
     store = InMemoryStore()
     job = Job(
         job_id="job_1",
@@ -105,6 +107,7 @@ def run(data: bytes, parser, *, kind="zip", filename="AO.zip", **settings_kw):
         webhook_url="https://h.example.com",
         created_at=T0,
         kind=kind,
+        output=output,
     )
     store.create_job(job, data)
     notified: list = []
@@ -265,3 +268,156 @@ def test_build_parser_splits_cores_across_pool():
 def test_corrupt_zip_fails_job(bad):
     job, _ = run(bad, FakeParser({}))
     assert (job.status, job.error.code) == ("failed", "corrupt")
+
+
+def _entry(kind: str, data: bytes, name: str = "f"):
+    from doc_intel.archive import Entry
+
+    return Entry(file_name=name, path=name, kind=kind, data=data, status="ok")
+
+
+def test_parse_any_routes_text_kinds():
+    from doc_intel.dossier import parse_any
+
+    parser = FakeParser({})
+    parsed = parse_any(_entry("csv", b"a,b\n1,2\n"), parser)
+    assert parser.calls == []
+    assert parsed.total_pages == 1 and parsed.page_errors == []
+    assert "| a | b |" in parsed.pages[0].markdown
+    assert parsed.text == "\n\n".join(p.markdown for p in parsed.pages)
+
+
+def test_parse_any_routes_email():
+    from doc_intel.dossier import parse_any
+
+    eml = (
+        b"From: a@example.com\nTo: b@example.com\nSubject: Hello\n"
+        b"Content-Type: text/plain; charset=utf-8\n\nBonjour\n"
+    )
+    parser = FakeParser({})
+    parsed = parse_any(_entry("eml", eml), parser)
+    assert parser.calls == []
+    assert parsed.pages[0].markdown.startswith("**De :**")
+
+
+def test_parse_any_converts_other_images_to_png(monkeypatch):
+    from PIL import Image
+
+    from doc_intel.dossier import parse_any
+
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), "white").save(buf, "BMP")
+    parser = FakeParser({})
+    seen = []
+    parser.parse = lambda data: seen.append(data) or result("img")
+    parse_any(_entry("image", buf.getvalue()), parser)
+    assert seen[0].startswith(b"\x89PNG")
+
+
+def test_parse_any_png_goes_straight_to_parser():
+    from doc_intel.dossier import parse_any
+
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+    parser = FakeParser({png: result("p")})
+    parse_any(_entry("image", png), parser)
+    assert parser.calls == [png]
+
+
+def test_parse_any_presentation_via_pdf(monkeypatch):
+    from doc_intel import dossier
+    from doc_intel.formats import lo_convert  # noqa: F401
+
+    seen = {}
+    monkeypatch.setattr(
+        dossier, "lo_convert", lambda data, ext, target: seen.update(ext=ext, t=target) or b"%PDF-x"
+    )
+    parser = FakeParser({b"%PDF-x": result("deck")})
+    dossier.parse_any(_entry("pptx", b"zz"), parser)
+    assert seen == {"ext": "pptx", "t": "pdf"}
+    assert parser.calls == [b"%PDF-x"]
+
+
+def golden_zip() -> tuple[bytes, dict]:
+    a, b, bad = pdf("a"), pdf("b"), pdf("bad")
+    inner = b"deep.pdf"
+    for level in range(4):  # deeper than zip_max_depth (3)
+        inner = make_zip({f"level{level}.zip" if level else "deep.pdf": inner})
+    members = {
+        "AO/a.pdf": a,
+        "AO/sub/b.pdf": b,
+        "AO/bad.pdf": bad,
+        "AO/notes.txt": b"just notes",
+        "AO/bpu.xlsx": (Path(__file__).parent / "fixtures" / "bpu.xlsx").read_bytes(),
+        "AO/nested.zip": inner,
+    }
+    parser = {a: result("A", 2), b: result("B"), bad: ParseError("PDF error: invalid PDF format")}
+    return make_zip(members), parser
+
+
+def normalised(res: dict) -> dict:
+    res = json.loads(json.dumps(res))
+    res["stats"].pop("duration_ms", None)
+    res["document"]["parser"] = "<parser>"
+    return res
+
+
+def test_legacy_dossier_result_unchanged():
+    data, parser = golden_zip()
+    job, res = run(data, FakeParser(parser))
+    assert job.status == "succeeded"
+    golden = json.loads((Path(__file__).parent / "fixtures" / "golden_schema2.json").read_text())
+    assert normalised(res) == golden
+
+
+def test_text_pages_do_not_count_toward_limits():
+    rows = "\n".join(["a,b"] + [f"{i},x" for i in range(1000)]).encode()
+    job, res = run(
+        make_zip({"big.csv": rows}), FakeParser({}), output="both", max_pages=2, max_dossier_pages=2
+    )
+    assert job.status == "succeeded"
+    assert res["files"][0]["status"] == "parsed"
+    assert job.total_pages == 5
+
+
+def test_empty_text_file_fails_with_no_text():
+    ok = pdf("ok")
+    job, res = run(
+        make_zip({"e.txt": b"  \n", "ok.pdf": ok}), FakeParser({ok: result("OK")}), output="both"
+    )
+    assert job.status == "succeeded"
+    f = res["files"][0]
+    assert (f["status"], f["error"]["code"]) == ("failed", "no_text")
+
+
+def test_markdown_cap(monkeypatch):
+    from doc_intel import dossier
+
+    monkeypatch.setattr(dossier, "MAX_MARKDOWN_BYTES", 100)
+    ok = pdf("ok")
+    job, res = run(
+        make_zip({"long.txt": b"word " * 100, "ok.pdf": ok}),
+        FakeParser({ok: result("OK")}),
+        output="both",
+    )
+    assert job.status == "succeeded"
+    status = {f["file_name"]: (f["status"], (f["error"] or {}).get("code")) for f in res["files"]}
+    assert status == {"long.txt": ("failed", "too_large"), "ok.pdf": ("parsed", None)}
+
+
+def test_single_empty_txt_parse_job_fails_with_no_text():
+    job, res = run(b"  \n", FakeParser({}), kind="txt", filename="a.txt", output="both")
+    assert (job.status, job.error.code) == ("failed", "no_text")
+    assert res is None
+
+
+def test_single_long_pdf_parse_job_fails_with_too_many_pages():
+    data = pdf("long")
+    job, _ = run(
+        data,
+        FakeParser({data: result("L", 6)}),
+        kind="pdf",
+        filename="l.pdf",
+        output="both",
+        max_pages=5,
+    )
+    assert (job.status, job.error.code) == ("failed", "too_many_pages")

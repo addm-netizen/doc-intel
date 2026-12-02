@@ -98,12 +98,18 @@ def test_rejects_oversize_413():
     assert post_job(client, data=big).status_code == 413
 
 
-def test_missing_file_or_webhook_422(env):
+def test_missing_file_422(env):
     client, _, _ = env
     r = client.post("/v1/jobs", data={"webhook_url": HOOK}, headers=AUTH)
     assert r.status_code == 422
-    r = client.post("/v1/jobs", files={"file": ("a.pdf", PDF)}, headers=AUTH)
-    assert r.status_code == 422
+
+
+def test_job_without_webhook_is_accepted(env):
+    client, store, spawned = env
+    r = client.post("/v1/jobs", files={"file": ("a.pdf", PDF, "application/pdf")}, headers=AUTH)
+    assert r.status_code == 202
+    job = store.get_job(r.json()["job_id"])
+    assert job.webhook_url == "" and job.webhook.status == "none" and job.output is None
 
 
 @pytest.mark.parametrize(

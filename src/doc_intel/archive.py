@@ -3,6 +3,7 @@
 import io
 import re
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -77,8 +78,9 @@ def _base(path: str) -> str:
 
 
 class _Expander:
-    def __init__(self, limits: Limits) -> None:
+    def __init__(self, limits: Limits, detect: Callable[[bytes, str], str] = detect_kind) -> None:
         self.limits = limits
+        self.detect = detect
         self.entries: list[Entry] = []
         self.total = 0
         self.seen: dict[str, int] = {}
@@ -130,25 +132,61 @@ class _Expander:
                 except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
                     self.add(path, "unknown", None, "skipped", "corrupt", str(exc))
                     continue
-                kind = detect_kind(member, name)
-                if kind == "zip":
-                    if depth + 1 > self.limits.max_depth:
-                        self.add(path, "zip", None, "skipped", "too_large", "ZIP nested too deep")
-                    else:
-                        self.zip(member, path + "/", depth + 1)
-                elif kind == "unsupported":
-                    self.add(path, kind, None, "skipped", "unsupported_type", "unsupported type")
-                else:
-                    self.add(path, kind, member)
+                self.member(path, name, member, depth)
+
+    def member(self, path: str, name: str, data: bytes, depth: int) -> None:
+        """File one extracted member (ZIP member or email attachment), recursing into containers."""
+        kind = self.detect(data, name)
+        if kind in ("zip", "eml", "msg"):
+            if depth + 1 > self.limits.max_depth:
+                what = "ZIP" if kind == "zip" else "email"
+                self.add(path, kind, None, "skipped", "too_large", f"{what} nested too deep")
+            elif kind == "zip":
+                self.zip(data, path + "/", depth + 1)
+            else:
+                self.email(data, path, kind, depth + 1)
+        elif kind == "unsupported":
+            self.add(path, kind, None, "skipped", "unsupported_type", "unsupported type")
+        else:
+            self.add(path, kind, data)
+
+    def email(self, data: bytes, path: str, kind: str, depth: int) -> None:
+        from .emails import read_email  # lazy: formats imports archive
+
+        try:
+            mail = read_email(data, kind)  # type: ignore[arg-type]
+        except Exception as exc:  # noqa: BLE001 - any parser failure means a corrupt email
+            self.add(path, kind, None, "skipped", "corrupt", f"the email could not be read: {exc}")
+            return
+        self.add(path, kind, data)
+        for att_name, att_data in mail.attachments:
+            if not att_data:
+                continue
+            self.total += len(att_data)
+            if self.total > self.limits.max_total_bytes:
+                raise ArchiveRejected(
+                    "too_large",
+                    f"the archive expands to more than "
+                    f"{self.limits.max_total_bytes // (1024 * 1024)} MB",
+                )
+            self.member(f"{path}/{att_name}", att_name, att_data, depth)
 
 
-def expand(data: bytes, name: str, limits: Limits) -> list[Entry]:
-    """Return the dossier's files. A non-ZIP upload is a single entry."""
-    kind = detect_kind(data, name)
-    if kind != "zip":
+def expand(
+    data: bytes,
+    name: str,
+    limits: Limits,
+    detect: Callable[[bytes, str], str] = detect_kind,
+) -> list[Entry]:
+    """Return the dossier's files. A non-container upload is a single entry."""
+    kind = detect(data, name)
+    expander = _Expander(limits, detect)
+    if kind == "zip":
+        expander.zip(data, "", 0)
+    elif kind in ("eml", "msg"):
+        expander.email(data, name, kind, 0)
+    else:
         status = "skipped" if kind == "unsupported" else "ok"
         code = "unsupported_type" if status == "skipped" else None
         return [Entry(name, name, kind, data if status == "ok" else None, status, code)]
-    expander = _Expander(limits)
-    expander.zip(data, "", 0)
     return expander.entries

@@ -94,6 +94,26 @@ def test_sweeper_redrives_undelivered_webhooks(store):
     assert notified == ["lost"]
 
 
+def test_sweeper_does_not_redrive_jobs_without_webhook(store):
+    m = timedelta(minutes=1)
+    store.create_job(
+        Job(
+            job_id="nohook",
+            status="queued",
+            filename="a.pdf",
+            size_bytes=1,
+            webhook_url="",
+            webhook={"status": "none"},
+            created_at=NOW - 30 * m,
+        ),
+        b"%PDF",
+    )
+    store.transition("nohook", "succeeded", finished_at=NOW - 60 * m)
+    notified = []
+    assert sweep_stuck(store, SETTINGS, notified.append, NOW) == []
+    assert notified == []
+
+
 class FlakyStore(InMemoryStore):
     def delete_pdf(self, job_id):
         if job_id == "a":
