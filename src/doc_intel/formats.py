@@ -416,7 +416,8 @@ def to_png(data: bytes) -> bytes:
     try:
         with Image.open(io.BytesIO(data)) as img:
             if img.width * img.height > MAX_IMAGE_PIXELS:  # Pillow only warns below ~179M px
-                raise ValueError(f"{img.width}x{img.height} px is over the {MAX_IMAGE_PIXELS} px limit")
+                size = f"{img.width}x{img.height}"
+                raise ValueError(f"{size} px is over the {MAX_IMAGE_PIXELS} px limit")
             img.seek(0)
             frame = img if img.mode in ("RGB", "L") else img.convert("RGB")
             out = io.BytesIO()

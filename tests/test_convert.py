@@ -108,4 +108,4 @@ def test_to_png_rejects_huge_images(monkeypatch):
         to_png(buf.getvalue())
     assert err.value.code == "convert_failed"
     monkeypatch.setattr(formats, "MAX_IMAGE_PIXELS", 10_000)
-    assert to_png(buf.getvalue()).startswith(b"PNG")
+    assert to_png(buf.getvalue()).startswith(bytes.fromhex("89") + b"PNG")
