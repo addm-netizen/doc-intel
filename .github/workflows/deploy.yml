@@ -60,6 +60,8 @@ jobs:
         run: |
           ruff check .
           pytest -q
+      - name: Install LibreOffice (Word, presentation and spreadsheet conversion)
+        run: sudo apt-get update -q && sudo apt-get install -y -q libreoffice-writer-nogui libreoffice-impress-nogui libreoffice-calc-nogui
       - name: Integration tests (real model)
         run: |
           python -c "from liteparse import models; models.pull('ocria-nano', quiet=True)"
