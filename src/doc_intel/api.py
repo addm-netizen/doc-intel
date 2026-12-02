@@ -7,12 +7,23 @@ from collections.abc import Callable
 from datetime import timedelta
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    UploadFile,
+)
 from fastapi.responses import JSONResponse, Response
 
 from .archive import detect_kind
 from .config import Settings
 from .formats import detect_any
+from .maintenance import fail_if_stuck, sweep_stuck
 from .models import Job, Output, WebhookState, new_job_id, utcnow
 from .store import Store
 
@@ -87,6 +98,7 @@ def create_app(
     store: Store,
     settings: Settings,
     spawn_job: Callable[[str], None],
+    notify: Callable[[str], None] = lambda _jid: None,
     clock=utcnow,
     sleep=time.sleep,
     monotonic=time.monotonic,
@@ -108,6 +120,9 @@ def create_app(
         job = store.get_job(job_id)
         if job is None:
             raise HTTPException(404, "job not found")
+        # No periodic sweeper (idle must cost nothing): a stuck job is failed when looked at.
+        if fail_if_stuck(job, store, settings, notify, clock()):
+            job = store.get_job(job_id) or job
         return job
 
     # POST is accepted too, so the deploy smoke test can use it as a webhook sink.
@@ -121,6 +136,7 @@ def create_app(
     # spawn calls never stall the event loop shared by concurrent requests.
     @v1.post("/jobs", status_code=202)
     def create_job(
+        background_tasks: BackgroundTasks,
         file: UploadFile | None = File(default=None),
         webhook_url: str | None = Form(default=None),
         metadata: str | None = Form(default=None),
@@ -155,6 +171,8 @@ def create_app(
         )
         store.create_job(job, data)
         spawn_job(job.job_id)
+        # the web container is up anyway: fail other stuck jobs after answering
+        background_tasks.add_task(sweep_stuck, store, settings, notify, clock())
         return _accepted(job)
 
     @v1.get("/jobs/{job_id}")
@@ -195,6 +213,7 @@ def create_app(
 
     @v1.post("/parse")
     def parse(
+        background_tasks: BackgroundTasks,
         file: UploadFile | None = File(default=None),
         output: Output = Form(default="both"),
         metadata: str | None = Form(default=None),
@@ -229,6 +248,8 @@ def create_app(
         )
         store.create_job(job, data)
         spawn_job(job.job_id)
+        # the web container is up anyway: fail other stuck jobs after answering
+        background_tasks.add_task(sweep_stuck, store, settings, notify, clock())
         return parse_answer(wait_for_job(store, job.job_id, wait, sleep=sleep, clock=monotonic))
 
     @v1.get("/parse/{job_id}")

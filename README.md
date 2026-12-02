@@ -28,7 +28,7 @@ Your app ──POST /v1/jobs──▶ web (FastAPI)  ── saves PDF (Volume), 
 Your app ◀── POST webhook (signed) ─────────────────┘
 Your app ──GET /v1/jobs/{id}/result──▶ chunks JSON
 
-sweeper (every 5 min): fails jobs stuck > 20 min   janitor (daily): purges after 7 days
+stuck jobs (> 20 min) fail on poll / after an upload   janitor (daily): sweeps, purges after 7 days
 ```
 
 ## Setup
@@ -280,7 +280,7 @@ def verify(secret: str, body: bytes, header: str, tolerance_s: int = 300) -> boo
 | `MAX_FILE_MB` | 50 | upload size limit |
 | `MAX_PAGES` | 500 | page limit (`too_many_pages` above it) |
 | `PARSE_TIMEOUT_S` | 300 | hard per-document parse limit |
-| `STUCK_AFTER_MIN` | 20 | sweeper fails jobs queued/processing longer than this |
+| `STUCK_AFTER_MIN` | 20 | jobs queued/processing longer than this are failed (on poll, after an upload, or by the daily janitor) |
 | `RETENTION_DAYS` | 7 | results and records are purged after this |
 | `MIN_CHUNK_TOKENS` / `MAX_CHUNK_TOKENS` | 50 / 800 | chunk size bounds |
 | `TOKENIZER` | `estimate` | or a Hugging Face tokenizer name (needs `transformers`) |

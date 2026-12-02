@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from doc_intel.config import Settings
-from doc_intel.maintenance import purge_expired, sweep_stuck
+from doc_intel.maintenance import fail_if_stuck, purge_expired, sweep_stuck
 from doc_intel.models import Job, JobError
 from doc_intel.store import InMemoryStore
 
@@ -190,3 +190,17 @@ def test_janitor_keeps_upload_of_running_job():
     store.file_times[("upload", "running")] = NOW - timedelta(hours=2)
     assert purge_orphan_files(store, SETTINGS, NOW) == []
     assert store.read_pdf("running") == b"%PDF"
+
+
+def test_fail_if_stuck_fails_old_job_only(store):
+    m = timedelta(minutes=1)
+    add(store, "old", "processing", 40 * m, started_ago=21 * m)
+    add(store, "new", "queued", 19 * m)
+    add(store, "done", "succeeded", 60 * m, finished_ago=50 * m)
+    notified = []
+    assert fail_if_stuck(store.get_job("old"), store, SETTINGS, notified.append, NOW)
+    assert not fail_if_stuck(store.get_job("new"), store, SETTINGS, notified.append, NOW)
+    assert not fail_if_stuck(store.get_job("done"), store, SETTINGS, notified.append, NOW)
+    assert notified == ["old"]
+    job = store.get_job("old")
+    assert job.status == "failed" and job.error.code == "internal_timeout"
