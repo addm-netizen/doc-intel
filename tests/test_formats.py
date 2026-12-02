@@ -47,7 +47,10 @@ def test_detect_by_signature():
 
 
 def test_detect_office_zips():
-    assert detect_any(_zip({"ppt/slides/slide1.xml": b"<x/>"}), "a.pptx") == "pptx"
+    pptx = {"ppt/presentation.xml": b"<x/>", "ppt/slides/slide1.xml": b"<x/>"}
+    assert detect_any(_zip(pptx), "a.pptx") == "pptx"
+    # a plain dossier ZIP that happens to hold a ppt/ folder stays a ZIP
+    assert detect_any(_zip({"ppt/notes.pdf": b"x"}), "dossier.zip") == "zip"
     mime = b"application/vnd.oasis.opendocument."
     assert detect_any(_zip({"mimetype": mime + b"presentation"}), "a") == "odp"
     assert detect_any(_zip({"mimetype": mime + b"spreadsheet"}), "a") == "ods"

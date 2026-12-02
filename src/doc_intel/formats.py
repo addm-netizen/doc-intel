@@ -103,7 +103,8 @@ def _office_zip_kind(data: bytes) -> str | None:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             members = z.namelist()
-            if any(n.startswith("ppt/") for n in members):
+            # the main part, not just a ppt/ folder: a plain dossier ZIP can hold one
+            if "ppt/presentation.xml" in members:
                 return "pptx"
             if "mimetype" in members:
                 mime = z.read("mimetype").strip()
@@ -407,10 +408,15 @@ def lo_convert(
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+MAX_IMAGE_PIXELS = 50_000_000  # ~150 MB as RGB; bigger decoded images could OOM the worker
+
+
 def to_png(data: bytes) -> bytes:
     """First frame of any Pillow-readable image, as PNG."""
     try:
         with Image.open(io.BytesIO(data)) as img:
+            if img.width * img.height > MAX_IMAGE_PIXELS:  # Pillow only warns below ~179M px
+                raise ValueError(f"{img.width}x{img.height} px is over the {MAX_IMAGE_PIXELS} px limit")
             img.seek(0)
             frame = img if img.mode in ("RGB", "L") else img.convert("RGB")
             out = io.BytesIO()

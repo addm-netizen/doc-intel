@@ -134,6 +134,8 @@ def create_app(
         if idempotency_key:
             existing = store.find_by_idempotency_key(idempotency_key, IDEMPOTENCY_WINDOW)
             if existing is not None:
+                if existing.output is not None:  # a /v1/parse job; same rule as /v1/parse
+                    raise HTTPException(409, "idempotency key already used by another job type")
                 return _accepted(existing)
         data = _read_limited(file, max_bytes)
         kind = detect_kind(data, file.filename or "")

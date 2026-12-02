@@ -169,6 +169,15 @@ def test_idempotency_key_of_jobs_endpoint_job_is_409():
     assert r.json()["detail"] == "idempotency key already used by another job type"
 
 
+def test_jobs_endpoint_rejects_key_of_parse_job():
+    env = Env("nothing")
+    h = {"Idempotency-Key": "abc"}
+    env.post(headers=h)
+    r = env.client.post("/v1/jobs", files={"file": ("a.pdf", PDF)}, headers={**AUTH, **h})
+    assert r.status_code == 409
+    assert r.json()["detail"] == "idempotency key already used by another job type"
+
+
 def test_parse_requires_api_key():
     env = Env()
     r = env.client.post("/v1/parse", files={"file": ("a.pdf", PDF)})

@@ -94,3 +94,18 @@ def test_to_png_corrupt_image():
     with pytest.raises(JobFailure) as err:
         to_png(b"RIFF\x00\x00\x00\x00WEBPVP8 garbage")
     assert err.value.code == "convert_failed"
+
+
+def test_to_png_rejects_huge_images(monkeypatch):
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("L", (100, 100)).save(buf, "PNG")
+    monkeypatch.setattr(formats, "MAX_IMAGE_PIXELS", 9_999)
+    with pytest.raises(JobFailure) as err:
+        to_png(buf.getvalue())
+    assert err.value.code == "convert_failed"
+    monkeypatch.setattr(formats, "MAX_IMAGE_PIXELS", 10_000)
+    assert to_png(buf.getvalue()).startswith(b"PNG")
