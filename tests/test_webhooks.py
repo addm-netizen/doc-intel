@@ -129,14 +129,30 @@ def test_network_error_counts_as_failed_attempt(store):
     assert (w.status, w.attempts) == ("delivered", 2)
 
 
-def test_gives_up_after_six_attempts(store):
-    seen, sleeps = run(store, [503] * 6)
-    assert len(seen) == 6
-    assert sleeps == [10, 60, 300, 900, 1800]
+def test_gives_up_after_three_attempts(store):
+    # a webhook container sleeps between attempts: keep the whole retry window near a minute
+    seen, sleeps = run(store, [503] * 3)
+    assert len(seen) == 3
+    assert sleeps == [10, 60]
     job = store.get_job("job_1")
-    assert (job.webhook.status, job.webhook.attempts) == ("gave_up", 6)
+    assert (job.webhook.status, job.webhook.attempts) == ("gave_up", 3)
     assert job.webhook.last_error == "HTTP 503"
     assert job.status == "succeeded"
+
+
+@pytest.mark.parametrize("code", [400, 401, 403, 404, 410])
+def test_client_error_gives_up_at_once(store, code):
+    # an unpublished n8n webhook answers 404: retrying cannot help and only keeps a container alive
+    seen, sleeps = run(store, [code])
+    assert len(seen) == 1 and sleeps == []
+    w = store.get_job("job_1").webhook
+    assert (w.status, w.attempts, w.last_error) == ("gave_up", 1, f"HTTP {code}")
+
+
+@pytest.mark.parametrize("code", [408, 429])
+def test_timeout_and_rate_limit_are_retried(store, code):
+    seen, sleeps = run(store, [code, 200])
+    assert len(seen) == 2 and sleeps == [10]
 
 
 def test_redirect_not_followed(store):

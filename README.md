@@ -250,7 +250,8 @@ as a whole only for `corrupt`, `too_large`, `zip_bomb`, `too_many_pages`
 ```
 
 `event` is `job.succeeded` or `job.failed`. Any 2xx counts as delivered; otherwise it
-retries after 10 s, 1 min, 5 min, 15 min and 30 min (6 attempts), then gives up.
+retries after 10 s and 1 min (3 attempts), then gives up. A 4xx other than 408, 425 or 429
+ends delivery at once (the receiver refused it; retrying cannot help).
 Redirects are not followed.
 
 Verify the `X-DocIntel-Signature: t=<unix>,v1=<hex>` header (HMAC-SHA256 of

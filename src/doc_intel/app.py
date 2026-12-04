@@ -84,7 +84,8 @@ def _base_url(s: Settings) -> str:
     return s.public_base_url or (web.get_web_url() or "").rstrip("/")
 
 
-@app.function(**common, cpu=1.0, memory=2048, timeout=150)
+# Idle windows are short on purpose: an idle container stops within seconds, not Modal's 60 s.
+@app.function(**common, cpu=1.0, memory=2048, timeout=150, scaledown_window=20)
 @modal.concurrent(max_inputs=20)
 @modal.asgi_app()
 def web():
@@ -107,6 +108,7 @@ def web():
     retries=1,
     min_containers=settings.min_containers,
     max_containers=settings.max_containers,
+    scaledown_window=15,
 )
 class Worker:
     @modal.enter()
@@ -132,7 +134,8 @@ class Worker:
         )
 
 
-@app.function(image=image, secrets=secrets, cpu=0.25, memory=256, timeout=3600)
+# 3 attempts of at most 10 s plus 70 s of waits: 300 s is the ceiling, never an hour.
+@app.function(image=image, secrets=secrets, cpu=0.25, memory=256, timeout=300, scaledown_window=2)
 def send_webhook(job_id: str) -> None:
     from doc_intel.webhooks import deliver, make_client
 
@@ -142,7 +145,9 @@ def send_webhook(job_id: str) -> None:
         deliver(job_id, _store(), s.webhook_secret, _base_url(s), client=client)
 
 
-@app.function(**common, cpu=0.25, schedule=modal.Cron("17 3 * * *"), timeout=900)
+@app.function(
+    **common, cpu=0.25, schedule=modal.Cron("17 3 * * *"), timeout=900, scaledown_window=2
+)
 def janitor() -> None:
     from doc_intel.maintenance import purge_expired, purge_orphan_files, sweep_stuck
     from doc_intel.models import utcnow
