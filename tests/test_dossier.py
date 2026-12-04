@@ -242,16 +242,15 @@ def test_zip_bomb_fails_job():
     assert (job.status, job.error.code) == ("failed", "zip_bomb")
 
 
-def test_doc_converted_via_path():
+def test_doc_converted_to_pdf_first(monkeypatch):
+    from doc_intel import dossier
+
     ole = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"x" * 50
-    parser = FakeParser({"doc": result("AE")})
+    monkeypatch.setattr(dossier, "lo_convert", lambda data, ext, target: b"%PDF-ae")
+    parser = FakeParser({b"%PDF-ae": result("AE")})
     job, res = run(make_zip({"AE LOT 01.doc": ole}), parser)
     assert job.status == "succeeded"
-    [path] = parser.calls
-    assert isinstance(path, str) and path.endswith(".doc")
-    import os
-
-    assert not os.path.exists(path)
+    assert parser.calls == [b"%PDF-ae"]
     assert res["files"][0]["kind"] == "doc"
 
 
@@ -323,17 +322,18 @@ def test_parse_any_png_goes_straight_to_parser():
     assert parser.calls == [png]
 
 
-def test_parse_any_presentation_via_pdf(monkeypatch):
+@pytest.mark.parametrize("kind", ["pptx", "ppt", "odp", "rtf", "docx", "doc", "odt"])
+def test_parse_any_office_via_pdf(monkeypatch, kind):
+    # Word files too: liteparse's own LibreOffice call crashed under load in production
     from doc_intel import dossier
-    from doc_intel.formats import lo_convert  # noqa: F401
 
     seen = {}
     monkeypatch.setattr(
         dossier, "lo_convert", lambda data, ext, target: seen.update(ext=ext, t=target) or b"%PDF-x"
     )
-    parser = FakeParser({b"%PDF-x": result("deck")})
-    dossier.parse_any(_entry("pptx", b"zz"), parser)
-    assert seen == {"ext": "pptx", "t": "pdf"}
+    parser = FakeParser({b"%PDF-x": result("doc")})
+    dossier.parse_any(_entry(kind, b"zz"), parser)
+    assert seen == {"ext": kind, "t": "pdf"}
     assert parser.calls == [b"%PDF-x"]
 
 

@@ -8,7 +8,7 @@ const md = String(b.markdown || '');
 const chunks = Array.isArray(b.chunks) ? b.chunks : [];
 const keyOf = (f) => f.path || f.file_name;
 const errText = (e) => !e ? '' : (typeof e === 'object' ? [e.code, e.message].filter(Boolean).join(' : ') : String(e));
-const PERM = /^(unsupported|password|encrypted|empty|no_text|too_large)\b|not supported|password|encrypt/i;
+const PERM = /^(unsupported|password|encrypted|empty|no_text|too_large|corrupt|convert_failed)\b|not supported|password|encrypt/i;
 
 // markdown of each parsed file: from its "# <path>" header line to the next file's header, in the IDP's order
 const parsedFiles = files.filter((f) => f.status === 'parsed');
@@ -49,6 +49,9 @@ const blocks = rows.map((r) => {
 const prompt = "Tu classes les pièces d'un dossier d'appel d'offres marocain (DCE).\n" +
   'AO : ' + job.ref_consultation + (job.objet ? ' — ' + job.objet : '') + '\n\n' +
   'Pour chaque fichier : son nom, ses pages, les titres de ses sections (avec la page) et ses premières lignes.\n' +
+  'Types : CPS = cahier des prescriptions spéciales ; RC = règlement de consultation ; AVIS = avis d\'appel d\'offres ; ' +
+  'BPDE = bordereau des prix et détail estimatif ; AE_DSH = acte d\'engagement (AE) ou déclaration sur l\'honneur (DSH), modèles à remplir ; ' +
+  'ANNEXE = plans, annexes techniques, autres modèles ; AUTRE = le reste.\n' +
   'Réponds avec :\n' +
   '- files : un objet par fichier, "file" = le nom exact entre guillemets ci-dessous ; "type" = CPS, RC, AVIS, BPDE, AE_DSH, ANNEXE ou AUTRE ; ' +
   '"contains" = les autres pièces que ce fichier contient aussi (ex. un CPS qui contient le bordereau des prix : ["BPDE"]).\n' +
