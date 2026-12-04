@@ -1,8 +1,8 @@
-import { workflow, node, trigger, ifElse, languageModel, outputParser, embeddings, documentLoader, textSplitter, newCredential, expr } from '@n8n/workflow-sdk';
+import { workflow, node, trigger, ifElse, languageModel, outputParser, embeddings, documentLoader, textSplitter, expr } from '@n8n/workflow-sdk';
 
 // AO · Read v2 (step text): one run per AO, started once by the helper's push, never by a timer.
 // zip -> IDP /v1/parse (output=both) -> Gemini types the files from names + headings -> markdown to ao_texts
-// -> chunks embedded (Qwen text-embedding-v4, 768) into the PGVector store ao_chunks_vs -> stage_finish.
+// -> chunks embedded (gemini-embedding-001, 3072) into the PGVector store ao_chunks_vs -> stage_finish.
 // Any failing node goes to Fail (stage_finish ok=false with the node name and reason). Nothing retries by itself.
 // Source of dist/ao-read.workflow.js: CODE_* are replaced by code/*.js (node build.mjs).
 
@@ -172,8 +172,7 @@ const gemini = languageModel({
   version: 1.2,
   config: {
     name: 'Gemini Flash Lite',
-    parameters: { modelName: 'models/gemini-3.5-flash-lite', options: { temperature: 0, maxOutputTokens: 4096 } },
-    credentials: { googlePalmApi: newCredential('Gemini') }
+    parameters: { modelName: 'models/gemini-2.5-flash-lite', options: { temperature: 0, maxOutputTokens: 4096 } }
   }
 });
 
@@ -263,14 +262,11 @@ const chunkItems = node({
   config: { name: 'Chunk items', onError: 'continueErrorOutput', parameters: { jsCode: CODE_CHUNK_ITEMS } }
 });
 
-const qwen = embeddings({
-  type: '@n8n/n8n-nodes-langchain.embeddingsOpenAi',
-  version: 1.2,
-  config: {
-    name: 'Qwen text-embedding-v4',
-    parameters: { model: 'text-embedding-v4', options: { dimensions: expr('{{ 768 }}'), batchSize: 10, stripNewLines: false } },
-    credentials: { openAiApi: newCredential('Qwen embeddings') }
-  }
+// gemini-embedding-001 on n8n gateway credits: 3072 numbers per chunk (ao_chunks_vs.embedding is vector(3072)).
+const geminiEmb = embeddings({
+  type: '@n8n/n8n-nodes-langchain.embeddingsGoogleGemini',
+  version: 1,
+  config: { name: 'Gemini embeddings', parameters: { modelName: 'models/gemini-embedding-001' } }
 });
 
 // The IDP's chunks are already sized for embedding: this splitter only cuts a chunk above 6,000 characters.
@@ -313,7 +309,7 @@ const vectors = node({
     onError: 'continueErrorOutput',
     parameters: { mode: 'insert', tableName: 'ao_chunks_vs', embeddingBatchSize: 200, options: { skipInitializationCheck: true } },
     credentials: INDEX,
-    subnodes: { embedding: qwen, documentLoader: chunkLoader }
+    subnodes: { embedding: geminiEmb, documentLoader: chunkLoader }
   }
 });
 

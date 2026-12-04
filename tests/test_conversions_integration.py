@@ -43,6 +43,12 @@ def test_ods_reads_like_xlsx(parser):
     assert first(ods) == first(xlsx)
 
 
+def test_docx_reads_text(parser):
+    parsed = parse("form.docx", parser)
+    assert parsed.total_pages >= 1
+    assert parsed.text.strip()
+
+
 def test_rtf_reads_text(parser):
     parsed = parse("letter.rtf", parser)
     assert "ACTE D ENGAGEMENT" in parsed.text.upper()

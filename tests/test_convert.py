@@ -2,6 +2,7 @@
 
 import stat
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -64,6 +65,34 @@ def test_success_returns_output(fake):
         '[ "$1" = --outdir ] && d="$2"; shift; done\nmkdir -p "$d"; echo ok > "$d/in.pdf"\n'
     )
     assert lo_convert(PPTX, "pptx", "pdf") == b"ok\n"
+
+
+OUTPUT = (
+    'd=""; while [ $# -gt 1 ]; do [ "$1" = --outdir ] && d="$2"; shift; done\n'
+    'mkdir -p "$d"; echo ok > "$d/in.pdf"\n'
+)
+
+
+def test_crash_is_retried_once(fake, tmp_path):
+    count = tmp_path / "count"
+    fake(f'echo x >> {count}\n[ "$(wc -l < {count})" -ge 2 ] || exit 134\n' + OUTPUT)
+    assert lo_convert(PPTX, "pptx", "pdf") == b"ok\n"
+    assert count.read_text().count("x") == 2
+
+
+def test_two_crashes_fail(fake, tmp_path):
+    count = tmp_path / "count"
+    fake(f"echo x >> {count}\nexit 134\n")
+    assert_failed_and_cleaned(fake)
+    assert count.read_text().count("x") == 2
+
+
+def test_one_soffice_at_a_time(fake, tmp_path):
+    log = tmp_path / "log"
+    fake(f"echo start >> {log}\nsleep 0.3\necho end >> {log}\n" + OUTPUT)
+    with ThreadPoolExecutor(3) as ex:
+        assert list(ex.map(lambda _: lo_convert(PPTX, "pptx", "pdf"), range(3))) == [b"ok\n"] * 3
+    assert log.read_text().split() == ["start", "end"] * 3
 
 
 def test_timeout_kills_whole_process_group(fake, tmp_path):

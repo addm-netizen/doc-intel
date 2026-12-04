@@ -1,7 +1,5 @@
 """Parse one file of any supported kind, and whole ZIP dossiers (result schema 2)."""
 
-import os
-import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -53,18 +51,12 @@ def parse_any(entry: Entry, parser):
         return _native(email_pages(read_email(entry.data, kind)))
     if kind in TEXT_KINDS:
         return _native(text_pages(entry.data, kind))
-    if kind in PRESENTATION_KINDS:
+    # Office files through our own LibreOffice call (one at a time, retried once), not
+    # liteparse's: several of its conversions at once crashed in production.
+    if kind in PRESENTATION_KINDS or kind in OFFICE_KINDS:
         return parser.parse(lo_convert(entry.data, kind, "pdf"))
     if kind == "image" and not entry.data.startswith(_NATIVE_IMAGES):
         return parser.parse(to_png(entry.data))
-    if entry.kind in OFFICE_KINDS:  # liteparse converts Office files from a path (LibreOffice)
-        fd, path = tempfile.mkstemp(suffix="." + entry.kind)
-        try:
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(entry.data)
-            return parser.parse(path)
-        finally:
-            os.unlink(path)
     return parser.parse(entry.data)
 
 

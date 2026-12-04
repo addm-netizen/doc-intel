@@ -195,6 +195,9 @@ Modal cuts web requests at about 150 s, so keep `wait` below that.
 | EML, MSG | headers and body as pages; attachments parsed like ZIP members |
 | ZIP | expanded, nested ZIPs and emails included |
 
+LibreOffice runs one conversion at a time per worker, each with its own profile, and a
+crashed conversion is retried once; a file that still fails gets `convert_failed`.
+
 Text-format pages do not count toward `MAX_PAGES` / `MAX_DOSSIER_PAGES`; a file whose
 Markdown exceeds 20 MB fails with `too_large`. Attachments and nested archives follow the
 ZIP limits.
