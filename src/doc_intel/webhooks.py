@@ -18,7 +18,10 @@ from .store import Store
 log = logging.getLogger(__name__)
 
 SIGNATURE_HEADER = "X-DocIntel-Signature"
-RETRY_DELAYS_S = (0, 10, 60, 300, 900, 1800)
+# The sender sleeps between attempts inside a billed container: keep the window near a minute.
+RETRY_DELAYS_S = (0, 10, 60)
+# Other client errors cannot get better by retrying (e.g. 404 from an unpublished webhook).
+RETRYABLE_4XX = frozenset({408, 425, 429})
 TIMEOUT_S = 10
 
 
@@ -82,9 +85,12 @@ def deliver(
         if delay:
             sleep(delay)
         headers = {"content-type": "application/json", SIGNATURE_HEADER: sign(secret, body, now())}
+        permanent = False
         try:
             response = client.post(job.webhook_url, content=body, headers=headers)
-            error = None if 200 <= response.status_code < 300 else f"HTTP {response.status_code}"
+            code = response.status_code
+            error = None if 200 <= code < 300 else f"HTTP {code}"
+            permanent = 400 <= code < 500 and code not in RETRYABLE_4XX
         except httpx.HTTPError as exc:
             error = f"{type(exc).__name__}: {exc}"
         state = WebhookState(status="pending", attempts=attempt, last_error=error)
@@ -94,6 +100,8 @@ def deliver(
             _log("webhook_delivered", job_id, attempts=attempt)
             return
         store.update_job(job_id, webhook=state)
+        if permanent:
+            break
     state.status = "gave_up"
     store.update_job(job_id, webhook=state)
     _log("webhook_gave_up", job_id, error=state.last_error)
